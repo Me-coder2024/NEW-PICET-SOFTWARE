@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { STEPS, emptyAuthor, initialFiles, initialForm } from './constants';
 import {
   validateStep,
@@ -12,6 +12,7 @@ import Welcome from './components/Welcome';
 import Logos from './components/Logos';
 import Sidebar from './components/Sidebar';
 import SuccessView from './components/SuccessView';
+import AdminPanel from './components/AdminPanel';
 import Step1Paper from './components/steps/Step1Paper';
 import Step2Authors from './components/steps/Step2Authors';
 import Step3RegistrationType from './components/steps/Step3RegistrationType';
@@ -19,7 +20,9 @@ import Step4CameraReady from './components/steps/Step4CameraReady';
 import Step5Payment from './components/steps/Step5Payment';
 
 export default function App() {
-  const [view, setView] = useState('welcome'); // 'welcome' | 'form' | 'success'
+  const [view, setView] = useState(() =>
+    window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome'
+  ); // 'welcome' | 'form' | 'success' | 'admin'
   const [step, setStep] = useState(0);
   const [maxVisited, setMaxVisited] = useState(0);
   const [form, setForm] = useState(initialForm);
@@ -35,6 +38,15 @@ export default function App() {
   // Synchronous ref guard prevents rapid double-clicks / Enter presses
   const submittingRef = useRef(false);
   const formTopRef = useRef(null);
+
+  // Sync browser back/forward navigation between / and /admin
+  useEffect(() => {
+    const onPopState = () => {
+      setView(window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const scrollFormTop = () => {
     if (formTopRef.current) {
@@ -381,8 +393,10 @@ export default function App() {
   const step4HasError = Boolean(errors.paperDocx || errors.paperPdf || errors.copyrightForm);
 
   return (
-    <main className="page">
+    <main className={`page${view === 'admin' ? ' page-admin' : ''}`}>
       {view === 'welcome' && <Welcome onStart={() => setView('form')} />}
+
+      {view === 'admin' && <AdminPanel />}
 
       {view === 'success' && receipt && (
         <SuccessView receipt={receipt} onRegisterAnother={handleRegisterAnother} />

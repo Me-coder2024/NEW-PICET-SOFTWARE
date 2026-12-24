@@ -5,7 +5,9 @@ export default function Welcome({ onStart }) {
   return (
     <div className="card welcome">
       <section className="welcome-left">
-        <Logos />
+        <div className="welcome-top">
+          <Logos />
+        </div>
         <div className="welcome-copy">
           <p className="welcome-kicker">Welcome to</p>
           <h1 className="welcome-title">

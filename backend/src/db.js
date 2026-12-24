@@ -1,12 +1,28 @@
-const mysql = require('mysql2/promise');
+const mongoose = require('mongoose');
 const config = require('./config');
 
-const pool = mysql.createPool({
-  ...config.db,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  charset: 'utf8mb4',
-});
+async function connectDb() {
+  if (!config.mongoUri) {
+    throw new Error('MONGODB_URI is missing. Set it in backend/.env before starting the server.');
+  }
+  if (config.mongoUri.includes('<username>') || config.mongoUri.includes('<password>')) {
+    throw new Error(
+      'MONGODB_URI still contains placeholder values (<username>/<password>). Update backend/.env with your real MongoDB Atlas connection string.'
+    );
+  }
 
-module.exports = pool;
+  await mongoose.connect(config.mongoUri, {
+    serverSelectionTimeoutMS: 10000,
+  });
+
+  console.log(`Connected to MongoDB database '${mongoose.connection.name}'`);
+  return mongoose.connection;
+}
+
+async function disconnectDb() {
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect();
+  }
+}
+
+module.exports = { connectDb, disconnectDb };

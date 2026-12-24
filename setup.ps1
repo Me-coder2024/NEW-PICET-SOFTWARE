@@ -4,7 +4,7 @@
 .DESCRIPTION
   1. Creates backend\.env from backend\.env.example if missing.
   2. Installs backend and frontend npm packages (using npm.cmd to avoid ExecutionPolicy blocks).
-  3. Initializes the MySQL schema via backend\src\initDb.js (no mysql.exe PATH required).
+  3. Verifies MongoDB Atlas connectivity and syncs indexes via backend\src\initDb.js.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +19,7 @@ Write-Host '=== PiCET 2027 PowerShell Setup ===' -ForegroundColor Green
 # 1. Ensure backend\.env exists
 if (-not (Test-Path $envFile)) {
   Copy-Item $envExample $envFile
-  Write-Host "Created $envFile from .env.example. Update DB_USER / DB_PASSWORD before initializing MySQL." -ForegroundColor Yellow
+  Write-Host "Created $envFile from .env.example. Paste your MongoDB Atlas MONGODB_URI before initializing." -ForegroundColor Yellow
 } else {
   Write-Host "Found existing $envFile"
 }
@@ -42,13 +42,13 @@ if (-not (Test-Path (Join-Path $frontendDir 'node_modules'))) {
   Write-Host 'Frontend dependencies already installed.'
 }
 
-# 4. Initialize MySQL database & tables
-Write-Host 'Initializing MySQL database and tables...' -ForegroundColor Cyan
+# 4. Verify MongoDB Atlas connection & sync indexes
+Write-Host 'Checking MongoDB Atlas connection and syncing indexes...' -ForegroundColor Cyan
 & npm.cmd --prefix $backendDir run db:init
 if ($LASTEXITCODE -ne 0) {
   Write-Host ''
-  Write-Host 'MySQL initialization did not complete.' -ForegroundColor Yellow
-  Write-Host 'Make sure MySQL Server is installed & running, update backend\.env with your credentials, then re-run:' -ForegroundColor Yellow
+  Write-Host 'MongoDB initialization did not complete.' -ForegroundColor Yellow
+  Write-Host 'Paste your real MongoDB Atlas MONGODB_URI into backend\.env, then re-run:' -ForegroundColor Yellow
   Write-Host '  npm.cmd --prefix backend run db:init' -ForegroundColor White
   exit 1
 }

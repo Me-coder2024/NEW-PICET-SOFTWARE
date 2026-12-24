@@ -1,17 +1,17 @@
 const express = require('express');
 const path = require('path');
 const multer = require('multer');
-const pool = require('../db');
 const config = require('../config');
 const { FILE_FIELDS } = require('../constants');
 const { validateRegistration } = require('../validation');
 const { verifyFile } = require('../fileType');
 const { registrationUpload, removeFiles, flattenFiles } = require('../upload');
+const { Registration, CI_COLLATION } = require('../models/Registration');
 
 const router = express.Router();
 
 // Guards against double submission of the same Paper ID / Transaction ID while
-// a request is still being processed (DB unique keys cover completed ones).
+// a request is still being processed (DB unique indexes cover completed ones).
 const inFlight = new Set();
 
 /** Run multer and convert its errors into 400 responses. */
@@ -42,16 +42,14 @@ router.get('/availability', async (req, res, next) => {
     const transactionId =
       typeof req.query.transactionId === 'string' ? req.query.transactionId.trim() : '';
     const result = {};
+
     if (paperId) {
-      const [rows] = await pool.execute('SELECT 1 FROM registrations WHERE paper_id = ? LIMIT 1', [paperId]);
-      result.paperIdAvailable = rows.length === 0;
+      const exists = await Registration.exists({ paperId }).collation(CI_COLLATION);
+      result.paperIdAvailable = !exists;
     }
     if (transactionId) {
-      const [rows] = await pool.execute(
-        'SELECT 1 FROM registrations WHERE transaction_id = ? LIMIT 1',
-        [transactionId]
-      );
-      result.transactionIdAvailable = rows.length === 0;
+      const exists = await Registration.exists({ transactionId }).collation(CI_COLLATION);
+      result.transactionIdAvailable = !exists;
     }
     res.json(result);
   } catch (err) {
@@ -65,7 +63,6 @@ router.get('/availability', async (req, res, next) => {
 router.post('/', handleUpload, async (req, res, next) => {
   const uploaded = flattenFiles(req.files);
   let lockKeys = [];
-  let conn;
 
   try {
     // 1. Validate text fields + presence/names of files
@@ -96,79 +93,70 @@ router.post('/', handleUpload, async (req, res, next) => {
     }
     lockKeys.forEach((k) => inFlight.add(k));
 
-    // 4. Save everything in ONE transaction
-    conn = await pool.getConnection();
-    await conn.beginTransaction();
-
-    const [regResult] = await conn.execute(
-      `INSERT INTO registrations
-         (paper_id, paper_title, track, abstract, category, id_drive_link, transaction_id, confirmed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        data.paperId,
-        data.paperTitle,
-        data.track,
-        data.abstract,
-        data.category,
-        data.idDriveLink,
-        data.transactionId,
-        data.confirmed ? 1 : 0,
-      ]
-    );
-    const registrationId = regResult.insertId;
-
+    // 4. Build embedded authors & files arrays and save as one atomic MongoDB document
     const authors = [
-      { ...data.submittingAuthor, isSubmitting: 1 },
-      ...data.coAuthors.map((a) => ({ ...a, isSubmitting: 0 })),
+      {
+        firstName: data.submittingAuthor.firstName,
+        lastName: data.submittingAuthor.lastName,
+        email: data.submittingAuthor.email,
+        orcid: data.submittingAuthor.orcid || null,
+        isSubmitting: true,
+        position: 0,
+      },
+      ...data.coAuthors.map((a, idx) => ({
+        firstName: a.firstName,
+        lastName: a.lastName,
+        email: a.email,
+        orcid: a.orcid || null,
+        isSubmitting: false,
+        position: idx + 1,
+      })),
     ];
-    for (let i = 0; i < authors.length; i += 1) {
-      const a = authors[i];
-      await conn.execute(
-        `INSERT INTO authors
-           (registration_id, first_name, last_name, email, orcid, is_submitting, position)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [registrationId, a.firstName, a.lastName, a.email, a.orcid || null, a.isSubmitting, i]
-      );
-    }
 
+    const files = [];
     for (const [field, spec] of Object.entries(FILE_FIELDS)) {
       const f = req.files && req.files[field] && req.files[field][0];
       if (!f) continue;
-      await conn.execute(
-        `INSERT INTO files
-           (registration_id, file_type, original_name, stored_path, mime_type, size_bytes)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          registrationId,
-          spec.fileType,
-          f.originalname.slice(0, 255),
-          path.relative(config.uploadDir, f.path).split(path.sep).join('/'),
-          f.detectedMime || f.mimetype,
-          f.size,
-        ]
-      );
+      files.push({
+        fileType: spec.fileType,
+        originalName: f.originalname.slice(0, 255),
+        storedPath: path.relative(config.uploadDir, f.path).split(path.sep).join('/'),
+        mimeType: f.detectedMime || f.mimetype,
+        sizeBytes: f.size,
+      });
     }
 
-    await conn.commit();
+    const doc = await Registration.create({
+      paperId: data.paperId,
+      paperTitle: data.paperTitle,
+      track: data.track,
+      abstract: data.abstract,
+      category: data.category,
+      idDriveLink: data.idDriveLink || null,
+      transactionId: data.transactionId,
+      confirmed: Boolean(data.confirmed),
+      authors,
+      files,
+    });
 
     return res.status(201).json({
       message: 'Registration submitted successfully.',
-      registrationId,
-      paperId: data.paperId,
+      registrationId: doc._id.toString(),
+      paperId: doc.paperId,
     });
   } catch (err) {
-    if (conn) await conn.rollback().catch(() => {});
     await removeFiles(uploaded);
 
-    if (err && err.code === 'ER_DUP_ENTRY') {
-      const msg = String(err.sqlMessage || err.message || '');
-      if (msg.includes('paper_id')) {
+    if (err && err.code === 11000) {
+      const dupKeys = Object.keys(err.keyPattern || {});
+      const msg = String(err.message || '');
+      if (dupKeys.includes('paperId') || msg.includes('paperId')) {
         return res.status(409).json({
           message: 'A registration already exists for this Paper ID.',
           errors: { paperId: 'This Paper ID is already registered.' },
         });
       }
-      if (msg.includes('transaction_id')) {
+      if (dupKeys.includes('transactionId') || msg.includes('transactionId')) {
         return res.status(409).json({
           message: 'This Transaction ID has already been used.',
           errors: { transactionId: 'This Transaction ID has already been used.' },
@@ -178,7 +166,6 @@ router.post('/', handleUpload, async (req, res, next) => {
     }
     return next(err);
   } finally {
-    if (conn) conn.release();
     lockKeys.forEach((k) => inFlight.delete(k));
   }
 });

@@ -7,13 +7,9 @@ const config = {
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean),
-  db: {
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'picet2027',
-  },
+  mongoUri: (process.env.MONGODB_URI || '').trim(),
+  adminPassword: process.env.ADMIN_PASSWORD || 'picet2027admin',
+  adminSecret: process.env.ADMIN_SECRET || '',
   uploadDir: path.resolve(__dirname, '..', process.env.UPLOAD_DIR || './uploads'),
   maxFileSizeBytes: (Number(process.env.MAX_FILE_SIZE_MB) || 10) * 1024 * 1024,
 };
