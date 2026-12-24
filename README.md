@@ -1,3 +1,4 @@
+
 # PiCET 2027 — Conference Registration System
 
 Full-stack conference registration portal for **PiCET 2027 (9th Parul University International Conference on Engineering and Technology)**.
@@ -178,3 +179,6 @@ Accepts `multipart/form-data`:
 ### `GET /api/registrations/availability?paperId=...&transactionId=...`
 
 Returns `{ paperIdAvailable?: boolean, transactionIdAvailable?: boolean }` for instant feedback while filling the form.
+
+
+
