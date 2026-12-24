@@ -1,0 +1,1 @@
+{"name":"picet-form","private":true,"type":"module","scripts":{"dev":"vite","build":"vite build"},"dependencies":{"react":"18.3.1","react-dom":"18.3.1"},"devDependencies":{"vite":"5.4.11"},"allowScripts":{"esbuild@0.21.5":true}}
