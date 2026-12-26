@@ -19,10 +19,15 @@ import Step3RegistrationType from './components/steps/Step3RegistrationType';
 import Step4CameraReady from './components/steps/Step4CameraReady';
 import Step5Payment from './components/steps/Step5Payment';
 
+const APP_MODE = (import.meta.env.VITE_APP_MODE || '').trim().toLowerCase(); // 'form' | 'admin' | '' (both in local dev)
+
+function resolveInitialView() {
+  if (APP_MODE === 'form') return 'welcome';
+  return window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome';
+}
+
 export default function App() {
-  const [view, setView] = useState(() =>
-    window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome'
-  ); // 'welcome' | 'form' | 'success' | 'admin'
+  const [view, setView] = useState(resolveInitialView); // 'welcome' | 'form' | 'success' | 'admin'
   const [step, setStep] = useState(0);
   const [maxVisited, setMaxVisited] = useState(0);
   const [form, setForm] = useState(initialForm);
@@ -39,14 +44,21 @@ export default function App() {
   const submittingRef = useRef(false);
   const formTopRef = useRef(null);
 
-  // Sync browser back/forward navigation between / and /admin
+  // Sync browser back/forward navigation between / and /admin (only when both modes are enabled)
   useEffect(() => {
+    if (APP_MODE === 'form') return undefined;
     const onPopState = () => {
       setView(window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Keep the browser tab title accurate for each portal
+  useEffect(() => {
+    document.title =
+      view === 'admin' ? 'PiCET 2027 | Admin Portal' : 'PiCET 2027 | Conference Registration';
+  }, [view]);
 
   const scrollFormTop = () => {
     if (formTopRef.current) {
@@ -396,7 +408,7 @@ export default function App() {
     <main className={`page${view === 'admin' ? ' page-admin' : ''}`}>
       {view === 'welcome' && <Welcome onStart={() => setView('form')} />}
 
-      {view === 'admin' && <AdminPanel />}
+      {APP_MODE !== 'form' && view === 'admin' && <AdminPanel />}
 
       {view === 'success' && receipt && (
         <SuccessView receipt={receipt} onRegisterAnother={handleRegisterAnother} />
