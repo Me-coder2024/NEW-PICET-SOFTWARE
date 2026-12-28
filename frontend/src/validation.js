@@ -1,4 +1,4 @@
-import { TRACKS, CATEGORIES, LIMITS, MAX_FILE_BYTES, MAX_FILE_MB } from './constants';
+import { TRACKS, CATEGORIES, LIMITS, MAX_FILE_BYTES, MAX_FILE_MB, MAX_CO_AUTHORS } from './constants';
 
 export const PAPER_ID_RE = /^[A-Za-z0-9_-]+$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -6,15 +6,6 @@ export const ORCID_RE = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/;
 export const DRIVE_PREFIX = 'https://drive.google.com/';
 
 const t = (v) => (typeof v === 'string' ? v.trim() : '');
-
-export function expectedFileNames(paperId) {
-  const id = t(paperId);
-  return {
-    paperDocx: `fullpaper_${id}.docx`,
-    paperPdf: `fullpaper_${id}.pdf`,
-    copyrightForm: `Copyrightform_${id}.pdf`,
-  };
-}
 
 /** Basic client-side file check: extension, MIME hint and size. */
 function checkFile(file, exts, mimes) {
@@ -57,18 +48,26 @@ function validateAuthor(a, prefix, errors) {
   }
 }
 
-export function validatePaperFileNames(form, files) {
-  const errors = {};
-  const expected = expectedFileNames(form.paperId);
-  const specs = { paperDocx: DOCX, paperPdf: PDF, copyrightForm: PDF };
-  Object.entries(specs).forEach(([key, spec]) => {
-    const f = files[key];
-    if (!f) return;
-    const typeErr = checkFile(f, spec.exts, spec.mimes);
-    if (typeErr) errors[key] = typeErr;
-    else if (f.name !== expected[key]) errors[key] = `File must be named exactly "${expected[key]}".`;
-  });
-  return errors;
+/** True when all required submitting author fields are filled & valid (optional ORCID valid if provided). */
+export function isSubmittingAuthorValid(author) {
+  const errs = {};
+  validateAuthor(author || {}, 'submittingAuthor', errs);
+  return Object.keys(errs).length === 0;
+}
+
+const FILE_SPECS = {
+  idProof: IMG_PDF,
+  paperDocx: DOCX,
+  paperPdf: PDF,
+  copyrightForm: PDF,
+  paymentProof: IMG_PDF,
+};
+
+/** Validate one selected file (extension, MIME hint, empty, 10 MB limit). Any file name is allowed. */
+export function validateUploadedFile(field, file) {
+  const spec = FILE_SPECS[field];
+  if (!file || !spec) return null;
+  return checkFile(file, spec.exts, spec.mimes);
 }
 
 export function validateStep(step, form, files) {
@@ -94,6 +93,9 @@ export function validateStep(step, form, files) {
 
   if (step === 1) {
     validateAuthor(form.submittingAuthor, 'submittingAuthor', errors);
+    if (form.coAuthors.length > MAX_CO_AUTHORS) {
+      errors.coAuthors = `A maximum of ${MAX_CO_AUTHORS} co-authors is allowed.`;
+    }
     form.coAuthors.forEach((c, i) => validateAuthor(c, `coAuthors.${i}`, errors));
 
     const seen = new Set();
@@ -136,10 +138,12 @@ export function validateStep(step, form, files) {
     ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((k) => {
       if (!files[k]) errors[k] = 'This file is required.';
     });
-    Object.assign(errors, validatePaperFileNames(form, files));
-    if (!t(form.paperId)) {
-      errors.paperDocx = errors.paperDocx || 'Enter a valid Paper ID in Step 1 first.';
-    }
+    ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((k) => {
+      if (files[k]) {
+        const e = validateUploadedFile(k, files[k]);
+        if (e) errors[k] = e;
+      }
+    });
   }
 
   if (step === 4) {

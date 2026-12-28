@@ -159,13 +159,13 @@ Accepts `multipart/form-data`:
 | `track` | text | Required, one of the 4 official PiCET 2027 tracks |
 | `abstract` | text | Required, max 3000 chars |
 | `submittingAuthor` | JSON string | `{ firstName, lastName, email, orcid? }` |
-| `coAuthors` | JSON string | Array of `{ firstName, lastName, email, orcid? }`; emails unique per registration |
+| `coAuthors` | JSON string | Up to 4 co-authors (`{ firstName, lastName, email, orcid? }`); emails unique per registration |
 | `category` | text | Required, one of the 5 registration categories |
 | `idProof` | file | Required if `idDriveLink` is omitted; PDF/JPG/JPEG/PNG, max 10 MB |
 | `idDriveLink` | text | Required if `idProof` is omitted; starts with `https://drive.google.com/` |
-| `paperDocx` | file | Required, DOCX, max 10 MB, named `fullpaper_<PaperID>.docx` |
-| `paperPdf` | file | Required, PDF, max 10 MB, named `fullpaper_<PaperID>.pdf` |
-| `copyrightForm` | file | Required, PDF, max 10 MB, named `Copyrightform_<PaperID>.pdf` |
+| `paperDocx` | file | Required, DOCX, max 10 MB |
+| `paperPdf` | file | Required, PDF, max 10 MB |
+| `copyrightForm` | file | Required, PDF, max 10 MB |
 | `transactionId` | text | Required, max 100 chars, unique |
 | `paymentProof` | file | Required, PDF/JPG/JPEG/PNG, max 10 MB |
 | `confirmed` | text (`"true"`) | Required |

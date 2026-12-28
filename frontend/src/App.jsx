@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react';
-import { STEPS, emptyAuthor, initialFiles, initialForm } from './constants';
+import { STEPS, MAX_CO_AUTHORS, emptyAuthor, initialFiles, initialForm } from './constants';
 import {
   validateStep,
-  validatePaperFileNames,
+  validateUploadedFile,
+  isSubmittingAuthorValid,
   stepOfKey,
   withoutStep,
   PAPER_ID_RE,
 } from './validation';
 import { checkAvailability, submitRegistration } from './api';
+import BackgroundRibbon from './components/BackgroundRibbon';
 import Welcome from './components/Welcome';
 import Logos from './components/Logos';
 import Sidebar from './components/Sidebar';
@@ -35,9 +37,13 @@ export default function App() {
   // Synchronous ref guard prevents rapid double-clicks / Enter presses
   const submittingRef = useRef(false);
   const formTopRef = useRef(null);
+  const stepScrollRef = useRef(null);
 
   const scrollFormTop = () => {
-    if (formTopRef.current) {
+    if (stepScrollRef.current) {
+      stepScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (formTopRef.current && window.innerWidth <= 920) {
       formTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
@@ -57,46 +63,21 @@ export default function App() {
   };
 
   const handleFieldChange = (field, value) => {
-    setForm((prev) => {
-      const updated = { ...prev, [field]: value };
-      // If Paper ID changes, immediately re-check Step 4 file names
-      if (field === 'paperId') {
-        const nameErrs = validatePaperFileNames(updated, files);
-        setErrors((prevErrs) => {
-          const next = { ...prevErrs };
-          delete next.paperId;
-          ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((k) => {
-            if (nameErrs[k]) next[k] = nameErrs[k];
-            else if (files[k]) delete next[k];
-          });
-          return next;
-        });
-      }
-      return updated;
-    });
+    setForm((prev) => ({ ...prev, [field]: value }));
 
-    if (field !== 'paperId') {
-      if (field === 'idMode') clearError('idProof', 'idDriveLink');
-      else clearError(field);
-    }
+    if (field === 'idMode') clearError('idProof', 'idDriveLink');
+    else clearError(field);
     setBannerError('');
   };
 
   const handleFileChange = (field, file) => {
-    setFiles((prev) => {
-      const nextFiles = { ...prev, [field]: file };
-      if (['paperDocx', 'paperPdf', 'copyrightForm'].includes(field)) {
-        const nameErrs = validatePaperFileNames(form, nextFiles);
-        setErrors((prevErrs) => {
-          const next = { ...prevErrs };
-          if (nameErrs[field]) next[field] = nameErrs[field];
-          else delete next[field];
-          return next;
-        });
-      } else {
-        clearError(field);
-      }
-      return nextFiles;
+    setFiles((prev) => ({ ...prev, [field]: file }));
+    const err = file ? validateUploadedFile(field, file) : null;
+    setErrors((prev) => {
+      const next = { ...prev };
+      if (err) next[field] = err;
+      else delete next[field];
+      return next;
     });
     setBannerError('');
   };
@@ -166,7 +147,11 @@ export default function App() {
   };
 
   const handleAddCoAuthor = () => {
-    setForm((prev) => ({ ...prev, coAuthors: [...prev.coAuthors, emptyAuthor()] }));
+    setForm((prev) => {
+      if (!isSubmittingAuthorValid(prev.submittingAuthor)) return prev;
+      if (prev.coAuthors.length >= MAX_CO_AUTHORS) return prev;
+      return { ...prev, coAuthors: [...prev.coAuthors, emptyAuthor()] };
+    });
     clearError('coAuthors');
   };
 
@@ -336,10 +321,29 @@ export default function App() {
         setReceipt({
           registrationId: body.registrationId,
           paperId: body.paperId || form.paperId.trim(),
-          authorName: `${form.submittingAuthor.firstName.trim()} ${form.submittingAuthor.lastName.trim()}`,
-          email: form.submittingAuthor.email.trim(),
+          paperTitle: form.paperTitle.trim(),
+          track: form.track,
+          abstract: form.abstract.trim(),
+          submittingAuthor: {
+            name: `${form.submittingAuthor.firstName.trim()} ${form.submittingAuthor.lastName.trim()}`,
+            email: form.submittingAuthor.email.trim(),
+            orcid: form.submittingAuthor.orcid.trim().toUpperCase(),
+          },
+          coAuthors: form.coAuthors.map((c) => ({
+            name: `${c.firstName.trim()} ${c.lastName.trim()}`,
+            email: c.email.trim(),
+            orcid: c.orcid.trim().toUpperCase(),
+          })),
           category: form.category,
+          idMethod:
+            form.idMode === 'link'
+              ? { type: 'Google Drive link', value: form.idDriveLink.trim() }
+              : { type: 'File upload', value: files.idProof ? files.idProof.name : '' },
+          docxName: files.paperDocx.name,
+          pdfName: files.paperPdf.name,
+          copyrightName: files.copyrightForm.name,
           transactionId: form.transactionId.trim(),
+          paymentProofName: files.paymentProof.name,
         });
         setView('success');
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -377,11 +381,12 @@ export default function App() {
     setView('welcome');
   };
 
-  const hasCameraReadyFiles = Boolean(files.paperDocx || files.paperPdf || files.copyrightForm);
   const step4HasError = Boolean(errors.paperDocx || errors.paperPdf || errors.copyrightForm);
 
   return (
     <main className="page">
+      <BackgroundRibbon />
+
       {view === 'welcome' && <Welcome onStart={() => setView('form')} />}
 
       {view === 'success' && receipt && (
@@ -424,60 +429,64 @@ export default function App() {
             )}
 
             <form className="form-body" onSubmit={handleSubmit} noValidate>
-              {step === 0 && (
-                <Step1Paper
-                  form={form}
-                  errors={errors}
-                  onChange={handleFieldChange}
-                  onBlurPaperId={handleBlurPaperId}
-                  paperIdChecking={checking.paperId}
-                  hasCameraReadyFiles={hasCameraReadyFiles}
-                />
-              )}
+              <div
+                ref={stepScrollRef}
+                className={`form-step-content ${step === 1 ? 'is-authors-step' : ''} ${step === 4 ? 'is-payment-step' : ''}`}
+              >
+                {step === 0 && (
+                  <Step1Paper
+                    form={form}
+                    errors={errors}
+                    onChange={handleFieldChange}
+                    onBlurPaperId={handleBlurPaperId}
+                    paperIdChecking={checking.paperId}
+                  />
+                )}
 
-              {step === 1 && (
-                <Step2Authors
-                  form={form}
-                  errors={errors}
-                  onSubmittingChange={handleSubmittingChange}
-                  onSubmittingBlur={handleSubmittingBlur}
-                  onCoAuthorChange={handleCoAuthorChange}
-                  onCoAuthorBlur={handleCoAuthorBlur}
-                  onAddCoAuthor={handleAddCoAuthor}
-                  onRemoveCoAuthor={handleRemoveCoAuthor}
-                />
-              )}
+                {step === 1 && (
+                  <Step2Authors
+                    form={form}
+                    errors={errors}
+                    onSubmittingChange={handleSubmittingChange}
+                    onSubmittingBlur={handleSubmittingBlur}
+                    onCoAuthorChange={handleCoAuthorChange}
+                    onCoAuthorBlur={handleCoAuthorBlur}
+                    onAddCoAuthor={handleAddCoAuthor}
+                    onRemoveCoAuthor={handleRemoveCoAuthor}
+                  />
+                )}
 
-              {step === 2 && (
-                <Step3RegistrationType
-                  form={form}
-                  files={files}
-                  errors={errors}
-                  onChange={handleFieldChange}
-                  onFileChange={handleFileChange}
-                />
-              )}
+                {step === 2 && (
+                  <Step3RegistrationType
+                    form={form}
+                    files={files}
+                    errors={errors}
+                    onChange={handleFieldChange}
+                    onFileChange={handleFileChange}
+                  />
+                )}
 
-              {step === 3 && (
-                <Step4CameraReady
-                  form={form}
-                  files={files}
-                  errors={errors}
-                  onFileChange={handleFileChange}
-                />
-              )}
+                {step === 3 && (
+                  <Step4CameraReady
+                    form={form}
+                    files={files}
+                    errors={errors}
+                    onFileChange={handleFileChange}
+                  />
+                )}
 
-              {step === 4 && (
-                <Step5Payment
-                  form={form}
-                  files={files}
-                  errors={errors}
-                  onChange={handleFieldChange}
-                  onBlurTxn={handleBlurTransactionId}
-                  txnChecking={checking.transactionId}
-                  onFileChange={handleFileChange}
-                />
-              )}
+                {step === 4 && (
+                  <Step5Payment
+                    form={form}
+                    files={files}
+                    errors={errors}
+                    onChange={handleFieldChange}
+                    onBlurTxn={handleBlurTransactionId}
+                    txnChecking={checking.transactionId}
+                    onFileChange={handleFileChange}
+                  />
+                )}
+              </div>
 
               {submitting && (
                 <div className="upload-progress" role="status" aria-live="polite">
@@ -516,7 +525,7 @@ export default function App() {
                   onClick={handlePrevious}
                   disabled={submitting}
                 >
-                  ← {step === 0 ? 'Welcome' : 'Previous'}
+                  ← Previous
                 </button>
 
                 <div className="form-actions-right">

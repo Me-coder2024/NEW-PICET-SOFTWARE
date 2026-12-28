@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS registrations (
 
 -- -------------------------------------------------------------
 -- authors
--- position 0 = submitting (corresponding) author, 1..n = co-authors
+-- position 0 = submitting (corresponding) author, 1..4 = co-authors (max 4)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS authors (
   id               INT UNSIGNED     NOT NULL AUTO_INCREMENT,
@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS authors (
   position         SMALLINT UNSIGNED NOT NULL,
   PRIMARY KEY (id),
   CONSTRAINT uq_authors_registration_email UNIQUE (registration_id, email),
+  CONSTRAINT chk_authors_position          CHECK (position <= 4),
   CONSTRAINT fk_authors_registration
     FOREIGN KEY (registration_id) REFERENCES registrations (id)
     ON DELETE CASCADE

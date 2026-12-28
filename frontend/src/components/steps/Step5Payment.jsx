@@ -10,37 +10,8 @@ export default function Step5Payment({
   txnChecking,
   onFileChange,
 }) {
-  const totalAuthors = 1 + form.coAuthors.length;
-
   return (
     <div className="step-fields">
-      <div className="summary-box">
-        <div className="summary-box-title">Registration Summary</div>
-        <dl className="summary-grid">
-          <div>
-            <dt>Paper ID</dt>
-            <dd>{form.paperId.trim() || '—'}</dd>
-          </div>
-          <div>
-            <dt>Track</dt>
-            <dd>{form.track || '—'}</dd>
-          </div>
-          <div>
-            <dt>Submitting Author</dt>
-            <dd>
-              {[form.submittingAuthor.firstName.trim(), form.submittingAuthor.lastName.trim()]
-                .filter(Boolean)
-                .join(' ') || '—'}{' '}
-              ({totalAuthors} {totalAuthors === 1 ? 'author' : 'authors'})
-            </dd>
-          </div>
-          <div>
-            <dt>Category</dt>
-            <dd>{form.category || '—'}</dd>
-          </div>
-        </dl>
-      </div>
-
       <TextField
         label="Transaction ID (UTR / Reference Number)"
         name="transactionId"

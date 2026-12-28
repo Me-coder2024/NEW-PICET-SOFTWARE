@@ -42,13 +42,15 @@ export default function Illustration({ className = '' }) {
         <rect x="280" y="292" width="44" height="18" rx="4" fill="#333" />
         <circle cx="302" cy="292" r="9" fill="#333" />
         <circle cx="302" cy="292" r="3.5" fill="#fff" />
-        {/* Paper text lines */}
-        <rect x="262" y="330" width="56" height="7" rx="3" fill="#41B972" />
-        <rect x="262" y="348" width="80" height="5" rx="2.5" fill="#d9d9d9" />
-        <rect x="262" y="360" width="72" height="5" rx="2.5" fill="#d9d9d9" />
-        <rect x="262" y="372" width="80" height="5" rx="2.5" fill="#d9d9d9" />
-        <rect x="262" y="384" width="50" height="5" rx="2.5" fill="#d9d9d9" />
-        <circle cx="330" cy="426" r="15" fill="#41B972" />
+        {/* Paper text lines with crisp green checkmarks */}
+        <path d="M262 336 L266 340 L273 331" fill="none" stroke="#1C9F5B" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="280" y="333" width="60" height="6" rx="3" fill="#d9e4de" />
+        <path d="M262 356 L266 360 L273 351" fill="none" stroke="#1C9F5B" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="280" y="353" width="54" height="6" rx="3" fill="#d9e4de" />
+        <path d="M262 376 L266 380 L273 371" fill="none" stroke="#1C9F5B" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="280" y="373" width="62" height="6" rx="3" fill="#d9e4de" />
+        <rect x="262" y="396" width="52" height="5" rx="2.5" fill="#e5ece8" />
+        <circle cx="330" cy="426" r="15" fill="#1C9F5B" />
         <path d="M323 426 L328 431 L338 420" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
       </g>
 

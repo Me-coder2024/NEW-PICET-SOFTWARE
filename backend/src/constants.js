@@ -25,4 +25,6 @@ const FILE_FIELDS = {
   paymentProof: { fileType: 'payment_proof', label: 'Payment proof', kinds: ['pdf', 'jpg', 'png'] },
 };
 
-module.exports = { TRACKS, CATEGORIES, FILE_FIELDS };
+const MAX_CO_AUTHORS = 4;
+
+module.exports = { TRACKS, CATEGORIES, FILE_FIELDS, MAX_CO_AUTHORS };
