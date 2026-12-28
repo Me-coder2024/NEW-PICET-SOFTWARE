@@ -68,7 +68,7 @@ export default function Step1Paper({
         error={errors.abstract}
         required
         multiline
-        rows={6}
+        rows={4}
         maxLength={LIMITS.abstract}
         showCount
         placeholder="Paste or type your paper abstract..."

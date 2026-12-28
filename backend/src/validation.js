@@ -1,7 +1,7 @@
 /**
  * Server-side validation (mirrors the frontend rules).
  */
-const { TRACKS, CATEGORIES } = require('./constants');
+const { TRACKS, CATEGORIES, MAX_CO_AUTHORS } = require('./constants');
 
 const PAPER_ID_RE = /^[A-Za-z0-9_-]+$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -74,6 +74,9 @@ function validateRegistration(body, files) {
   } catch {
     errors.coAuthors = 'Co-author data is malformed.';
     rawCoAuthors = [];
+  }
+  if (rawCoAuthors.length > MAX_CO_AUTHORS) {
+    errors.coAuthors = `A maximum of ${MAX_CO_AUTHORS} co-authors is allowed.`;
   }
 
   const submittingAuthor = validateAuthor(rawSubmitting, 'submittingAuthor', errors);

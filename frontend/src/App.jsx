@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { STEPS, emptyAuthor, initialFiles, initialForm } from './constants';
+import { STEPS, MAX_CO_AUTHORS, emptyAuthor, initialFiles, initialForm } from './constants';
 import {
   validateStep,
+  validateUploadedFile,
   validatePaperFileNames,
+  isSubmittingAuthorValid,
   stepOfKey,
   withoutStep,
   PAPER_ID_RE,
 } from './validation';
 import { checkAvailability, submitRegistration } from './api';
+import BackgroundRibbon from './components/BackgroundRibbon';
 import Welcome from './components/Welcome';
 import Logos from './components/Logos';
 import Sidebar from './components/Sidebar';
@@ -43,6 +46,7 @@ export default function App() {
   // Synchronous ref guard prevents rapid double-clicks / Enter presses
   const submittingRef = useRef(false);
   const formTopRef = useRef(null);
+  const stepScrollRef = useRef(null);
 
   // Sync browser back/forward navigation between / and /admin (only when both modes are enabled)
   useEffect(() => {
@@ -61,7 +65,10 @@ export default function App() {
   }, [view]);
 
   const scrollFormTop = () => {
-    if (formTopRef.current) {
+    if (stepScrollRef.current) {
+      stepScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (formTopRef.current && window.innerWidth <= 920) {
       formTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
@@ -118,7 +125,13 @@ export default function App() {
           return next;
         });
       } else {
-        clearError(field);
+        const err = file ? validateUploadedFile(field, file) : null;
+        setErrors((prevErrs) => {
+          const next = { ...prevErrs };
+          if (err) next[field] = err;
+          else delete next[field];
+          return next;
+        });
       }
       return nextFiles;
     });
@@ -190,7 +203,11 @@ export default function App() {
   };
 
   const handleAddCoAuthor = () => {
-    setForm((prev) => ({ ...prev, coAuthors: [...prev.coAuthors, emptyAuthor()] }));
+    setForm((prev) => {
+      if (!isSubmittingAuthorValid(prev.submittingAuthor)) return prev;
+      if (prev.coAuthors.length >= MAX_CO_AUTHORS) return prev;
+      return { ...prev, coAuthors: [...prev.coAuthors, emptyAuthor()] };
+    });
     clearError('coAuthors');
   };
 
@@ -360,10 +377,29 @@ export default function App() {
         setReceipt({
           registrationId: body.registrationId,
           paperId: body.paperId || form.paperId.trim(),
-          authorName: `${form.submittingAuthor.firstName.trim()} ${form.submittingAuthor.lastName.trim()}`,
-          email: form.submittingAuthor.email.trim(),
+          paperTitle: form.paperTitle.trim(),
+          track: form.track,
+          abstract: form.abstract.trim(),
+          submittingAuthor: {
+            name: `${form.submittingAuthor.firstName.trim()} ${form.submittingAuthor.lastName.trim()}`,
+            email: form.submittingAuthor.email.trim(),
+            orcid: form.submittingAuthor.orcid.trim().toUpperCase(),
+          },
+          coAuthors: form.coAuthors.map((c) => ({
+            name: `${c.firstName.trim()} ${c.lastName.trim()}`,
+            email: c.email.trim(),
+            orcid: c.orcid.trim().toUpperCase(),
+          })),
           category: form.category,
+          idMethod:
+            form.idMode === 'link'
+              ? { type: 'Google Drive link', value: form.idDriveLink.trim() }
+              : { type: 'File upload', value: files.idProof ? files.idProof.name : '' },
+          docxName: files.paperDocx.name,
+          pdfName: files.paperPdf.name,
+          copyrightName: files.copyrightForm.name,
           transactionId: form.transactionId.trim(),
+          paymentProofName: files.paymentProof.name,
         });
         setView('success');
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -406,6 +442,8 @@ export default function App() {
 
   return (
     <main className={`page${view === 'admin' ? ' page-admin' : ''}`}>
+      {view !== 'admin' && <BackgroundRibbon />}
+
       {view === 'welcome' && <Welcome onStart={() => setView('form')} />}
 
       {APP_MODE !== 'form' && view === 'admin' && <AdminPanel />}
@@ -450,60 +488,65 @@ export default function App() {
             )}
 
             <form className="form-body" onSubmit={handleSubmit} noValidate>
-              {step === 0 && (
-                <Step1Paper
-                  form={form}
-                  errors={errors}
-                  onChange={handleFieldChange}
-                  onBlurPaperId={handleBlurPaperId}
-                  paperIdChecking={checking.paperId}
-                  hasCameraReadyFiles={hasCameraReadyFiles}
-                />
-              )}
+              <div
+                ref={stepScrollRef}
+                className={`form-step-content ${step === 1 ? 'is-authors-step' : ''} ${step === 4 ? 'is-payment-step' : ''}`}
+              >
+                {step === 0 && (
+                  <Step1Paper
+                    form={form}
+                    errors={errors}
+                    onChange={handleFieldChange}
+                    onBlurPaperId={handleBlurPaperId}
+                    paperIdChecking={checking.paperId}
+                    hasCameraReadyFiles={hasCameraReadyFiles}
+                  />
+                )}
 
-              {step === 1 && (
-                <Step2Authors
-                  form={form}
-                  errors={errors}
-                  onSubmittingChange={handleSubmittingChange}
-                  onSubmittingBlur={handleSubmittingBlur}
-                  onCoAuthorChange={handleCoAuthorChange}
-                  onCoAuthorBlur={handleCoAuthorBlur}
-                  onAddCoAuthor={handleAddCoAuthor}
-                  onRemoveCoAuthor={handleRemoveCoAuthor}
-                />
-              )}
+                {step === 1 && (
+                  <Step2Authors
+                    form={form}
+                    errors={errors}
+                    onSubmittingChange={handleSubmittingChange}
+                    onSubmittingBlur={handleSubmittingBlur}
+                    onCoAuthorChange={handleCoAuthorChange}
+                    onCoAuthorBlur={handleCoAuthorBlur}
+                    onAddCoAuthor={handleAddCoAuthor}
+                    onRemoveCoAuthor={handleRemoveCoAuthor}
+                  />
+                )}
 
-              {step === 2 && (
-                <Step3RegistrationType
-                  form={form}
-                  files={files}
-                  errors={errors}
-                  onChange={handleFieldChange}
-                  onFileChange={handleFileChange}
-                />
-              )}
+                {step === 2 && (
+                  <Step3RegistrationType
+                    form={form}
+                    files={files}
+                    errors={errors}
+                    onChange={handleFieldChange}
+                    onFileChange={handleFileChange}
+                  />
+                )}
 
-              {step === 3 && (
-                <Step4CameraReady
-                  form={form}
-                  files={files}
-                  errors={errors}
-                  onFileChange={handleFileChange}
-                />
-              )}
+                {step === 3 && (
+                  <Step4CameraReady
+                    form={form}
+                    files={files}
+                    errors={errors}
+                    onFileChange={handleFileChange}
+                  />
+                )}
 
-              {step === 4 && (
-                <Step5Payment
-                  form={form}
-                  files={files}
-                  errors={errors}
-                  onChange={handleFieldChange}
-                  onBlurTxn={handleBlurTransactionId}
-                  txnChecking={checking.transactionId}
-                  onFileChange={handleFileChange}
-                />
-              )}
+                {step === 4 && (
+                  <Step5Payment
+                    form={form}
+                    files={files}
+                    errors={errors}
+                    onChange={handleFieldChange}
+                    onBlurTxn={handleBlurTransactionId}
+                    txnChecking={checking.transactionId}
+                    onFileChange={handleFileChange}
+                  />
+                )}
+              </div>
 
               {submitting && (
                 <div className="upload-progress" role="status" aria-live="polite">
@@ -542,7 +585,7 @@ export default function App() {
                   onClick={handlePrevious}
                   disabled={submitting}
                 >
-                  ← {step === 0 ? 'Welcome' : 'Previous'}
+                  ← Previous
                 </button>
 
                 <div className="form-actions-right">

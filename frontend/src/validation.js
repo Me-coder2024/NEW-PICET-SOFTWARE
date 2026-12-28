@@ -1,4 +1,4 @@
-import { TRACKS, CATEGORIES, LIMITS, MAX_FILE_BYTES, MAX_FILE_MB } from './constants';
+import { TRACKS, CATEGORIES, LIMITS, MAX_FILE_BYTES, MAX_FILE_MB, MAX_CO_AUTHORS } from './constants';
 
 export const PAPER_ID_RE = /^[A-Za-z0-9_-]+$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -57,16 +57,40 @@ function validateAuthor(a, prefix, errors) {
   }
 }
 
+/** True when all required submitting author fields are filled & valid (optional ORCID valid if provided). */
+export function isSubmittingAuthorValid(author) {
+  const errs = {};
+  validateAuthor(author || {}, 'submittingAuthor', errs);
+  return Object.keys(errs).length === 0;
+}
+
+const FILE_SPECS = {
+  idProof: IMG_PDF,
+  paperDocx: DOCX,
+  paperPdf: PDF,
+  copyrightForm: PDF,
+  paymentProof: IMG_PDF,
+};
+
+/** Validate one selected file (extension, MIME hint, empty, 10 MB limit). */
+export function validateUploadedFile(field, file) {
+  const spec = FILE_SPECS[field];
+  if (!file || !spec) return null;
+  return checkFile(file, spec.exts, spec.mimes);
+}
+
+/** Validate Step 4 camera-ready files for type, size, and exact Paper ID filename. */
 export function validatePaperFileNames(form, files) {
   const errors = {};
   const expected = expectedFileNames(form.paperId);
-  const specs = { paperDocx: DOCX, paperPdf: PDF, copyrightForm: PDF };
-  Object.entries(specs).forEach(([key, spec]) => {
+  ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((key) => {
     const f = files[key];
     if (!f) return;
-    const typeErr = checkFile(f, spec.exts, spec.mimes);
+    const typeErr = validateUploadedFile(key, f);
     if (typeErr) errors[key] = typeErr;
-    else if (f.name !== expected[key]) errors[key] = `File must be named exactly "${expected[key]}".`;
+    else if (f.name !== expected[key]) {
+      errors[key] = `File must be named exactly "${expected[key]}".`;
+    }
   });
   return errors;
 }
@@ -94,6 +118,9 @@ export function validateStep(step, form, files) {
 
   if (step === 1) {
     validateAuthor(form.submittingAuthor, 'submittingAuthor', errors);
+    if (form.coAuthors.length > MAX_CO_AUTHORS) {
+      errors.coAuthors = `A maximum of ${MAX_CO_AUTHORS} co-authors is allowed.`;
+    }
     form.coAuthors.forEach((c, i) => validateAuthor(c, `coAuthors.${i}`, errors));
 
     const seen = new Set();

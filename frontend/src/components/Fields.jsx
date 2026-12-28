@@ -78,7 +78,7 @@ export function SelectField({ label, name, value, onChange, options, error, requ
   );
 }
 
-export function FileField({ label, name, file, onChange, accept, error, hint, required = true, expectedName }) {
+export function FileField({ label, name, file, onChange, accept, error, hint, instruction, expectedName, required = true }) {
   const inputRef = useRef(null);
   const errId = `${name}-error`;
   const nameOk = expectedName && file ? file.name === expectedName : null;
@@ -88,6 +88,7 @@ export function FileField({ label, name, file, onChange, accept, error, hint, re
       <label htmlFor={name}>
         {label} {required && <span className="req">*</span>}
       </label>
+      {instruction && <p className="field-instruction">{instruction}</p>}
       <div
         className={`dropzone ${error ? 'has-error' : ''} ${file ? 'has-file' : ''}`}
         onDragOver={(e) => e.preventDefault()}
@@ -134,7 +135,14 @@ export function FileField({ label, name, file, onChange, accept, error, hint, re
         ) : (
           <button type="button" className="dropzone-btn" onClick={() => inputRef.current && inputRef.current.click()}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="currentColor" d="M11 16V7.8l-2.6 2.6L7 9l5-5 5 5-1.4 1.4L13 7.8V16h-2Zm-6 4c-.6 0-1-.2-1.4-.6-.4-.4-.6-.9-.6-1.4v-3h2v3h14v-3h2v3c0 .6-.2 1-.6 1.4-.4.4-.9.6-1.4.6H5Z" />
+              <path
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+              />
             </svg>
             <span>
               <strong>Click to upload</strong> or drag and drop

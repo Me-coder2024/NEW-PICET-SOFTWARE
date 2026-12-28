@@ -1,4 +1,6 @@
-import { LIMITS } from '../../constants';
+import { useEffect, useRef } from 'react';
+import { LIMITS, MAX_CO_AUTHORS } from '../../constants';
+import { isSubmittingAuthorValid } from '../../validation';
 import { TextField, FieldError } from '../Fields';
 
 function AuthorFields({ prefix, author, errors, onFieldChange, onFieldBlur }) {
@@ -64,65 +66,90 @@ export default function Step2Authors({
   onAddCoAuthor,
   onRemoveCoAuthor,
 }) {
-  return (
-    <div className="step-fields">
-      <div className="author-card primary-author">
-        <div className="author-card-head">
-          <div>
-            <h3>Submitting Author</h3>
-            <p>Corresponding author who signs the copyright form and receives confirmation.</p>
-          </div>
-          <span className="badge badge-green">Corresponding</span>
-        </div>
-        <AuthorFields
-          prefix="submittingAuthor"
-          author={form.submittingAuthor}
-          errors={errors}
-          onFieldChange={onSubmittingChange}
-          onFieldBlur={onSubmittingBlur}
-        />
-      </div>
+  const lastCoAuthorRef = useRef(null);
+  const prevCountRef = useRef(form.coAuthors.length);
 
-      <div className="coauthors-section">
-        <div className="coauthors-head">
-          <div>
-            <h3>Co-Authors</h3>
-            <p>Optional. Add all co-authors listed on the paper. Every author must have a unique email.</p>
+  // Scroll only the authors box to a newly added co-author
+  useEffect(() => {
+    if (form.coAuthors.length > prevCountRef.current && lastCoAuthorRef.current) {
+      lastCoAuthorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    prevCountRef.current = form.coAuthors.length;
+  }, [form.coAuthors.length]);
+
+  const count = form.coAuthors.length;
+  const maxReached = count >= MAX_CO_AUTHORS;
+  const submittingReady = isSubmittingAuthorValid(form.submittingAuthor);
+
+  return (
+    <div className="authors-box">
+      <div className="authors-box-scroll">
+        <section className="author-entry author-entry-primary">
+          <div className="author-card-head">
+            <div>
+              <h4>Submitting Author</h4>
+              <p>Corresponding author who signs the copyright form and receives confirmation.</p>
+            </div>
+            <span className="badge badge-green">Corresponding</span>
           </div>
-          <button type="button" className="btn btn-outline btn-sm" onClick={onAddCoAuthor}>
-            + Add Co-Author
-          </button>
-        </div>
+          <AuthorFields
+            prefix="submittingAuthor"
+            author={form.submittingAuthor}
+            errors={errors}
+            onFieldChange={onSubmittingChange}
+            onFieldBlur={onSubmittingBlur}
+          />
+        </section>
 
         <FieldError id="coAuthors-error" message={errors.coAuthors} />
 
-        {form.coAuthors.length === 0 ? (
-          <div className="empty-coauthors">
-            No co-authors added yet. Click <strong>+ Add Co-Author</strong> if this paper has additional authors.
-          </div>
-        ) : (
-          <div className="coauthors-list">
-            {form.coAuthors.map((coAuthor, idx) => (
-              <div key={coAuthor.key} className="author-card">
-                <div className="author-card-head">
-                  <h4>Co-Author {idx + 1}</h4>
-                  <button
-                    type="button"
-                    className="link-btn danger"
-                    onClick={() => onRemoveCoAuthor(idx)}
-                  >
-                    Remove
-                  </button>
-                </div>
-                <AuthorFields
-                  prefix={`coAuthors.${idx}`}
-                  author={coAuthor}
-                  errors={errors}
-                  onFieldChange={(field, val) => onCoAuthorChange(idx, field, val)}
-                  onFieldBlur={(field) => onCoAuthorBlur(idx, field)}
-                />
+        {form.coAuthors.map((coAuthor, idx) => {
+          const isLast = idx === count - 1;
+          return (
+            <section
+              key={coAuthor.key}
+              ref={isLast ? lastCoAuthorRef : null}
+              className="author-entry"
+            >
+              <div className="author-card-head">
+                <h4>Co-Author {idx + 1}</h4>
+                <button
+                  type="button"
+                  className="link-btn danger"
+                  onClick={() => onRemoveCoAuthor(idx)}
+                >
+                  Remove
+                </button>
               </div>
-            ))}
+              <AuthorFields
+                prefix={`coAuthors.${idx}`}
+                author={coAuthor}
+                errors={errors}
+                onFieldChange={(field, val) => onCoAuthorChange(idx, field, val)}
+                onFieldBlur={(field) => onCoAuthorBlur(idx, field)}
+              />
+            </section>
+          );
+        })}
+
+        {!maxReached && (
+          <div className="add-coauthor-row">
+            <button
+              type="button"
+              className="btn btn-outline add-coauthor-btn"
+              onClick={onAddCoAuthor}
+              disabled={!submittingReady}
+              title={
+                submittingReady
+                  ? 'Add a co-author'
+                  : 'Fill in valid Submitting Author details first'
+              }
+            >
+              + Add Co-Author
+            </button>
+            {!submittingReady && (
+              <p className="hint">Complete the Submitting Author details to add co-authors.</p>
+            )}
           </div>
         )}
       </div>

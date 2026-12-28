@@ -23,6 +23,7 @@ export const STEPS = [
 
 export const MAX_FILE_MB = 10;
 export const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+export const MAX_CO_AUTHORS = 4;
 
 export const CONFIRMATION_TEXT =
   'I confirm that all the details above are correct, that the attached copyright form is signed by the submitting author on behalf of all co-authors, and that I accept the conference publication terms.';
