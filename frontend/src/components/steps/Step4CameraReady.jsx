@@ -1,9 +1,11 @@
 import { MAX_FILE_MB } from '../../constants';
+import { expectedFileNames } from '../../validation';
 import { FileField } from '../Fields';
 
-const instr = (text) => `${text} Maximum file size: ${MAX_FILE_MB} MB.`;
+export default function Step4CameraReady({ form, files, errors, onFileChange }) {
+  const paperId = (form && form.paperId ? form.paperId.trim() : '') || 'PaperID';
+  const expected = expectedFileNames(paperId);
 
-export default function Step4CameraReady({ files, errors, onFileChange }) {
   return (
     <div className="step-fields">
       <FileField
@@ -13,9 +15,13 @@ export default function Step4CameraReady({ files, errors, onFileChange }) {
         onChange={(f) => onFileChange('paperDocx', f)}
         accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         error={errors.paperDocx}
-        instruction={instr(
-          'Upload your final camera-ready research paper in Microsoft Word format (.docx).'
-        )}
+        expectedName={expected.paperDocx}
+        instruction={
+          <>
+            Upload your final camera-ready research paper in Microsoft Word format (.docx), named{' '}
+            <code>{expected.paperDocx}</code>. Maximum file size: {MAX_FILE_MB} MB.
+          </>
+        }
       />
 
       <FileField
@@ -25,7 +31,13 @@ export default function Step4CameraReady({ files, errors, onFileChange }) {
         onChange={(f) => onFileChange('paperPdf', f)}
         accept=".pdf,application/pdf"
         error={errors.paperPdf}
-        instruction={instr('Upload the final version of your research paper in PDF format (.pdf).')}
+        expectedName={expected.paperPdf}
+        instruction={
+          <>
+            Upload the final version of your research paper in PDF format (.pdf), named{' '}
+            <code>{expected.paperPdf}</code>. Maximum file size: {MAX_FILE_MB} MB.
+          </>
+        }
       />
 
       <FileField
@@ -35,7 +47,13 @@ export default function Step4CameraReady({ files, errors, onFileChange }) {
         onChange={(f) => onFileChange('copyrightForm', f)}
         accept=".pdf,application/pdf"
         error={errors.copyrightForm}
-        instruction={instr('Upload the duly signed copyright form in PDF format (.pdf).')}
+        expectedName={expected.copyrightForm}
+        instruction={
+          <>
+            Upload the duly signed copyright form in PDF format (.pdf), named{' '}
+            <code>{expected.copyrightForm}</code>. Maximum file size: {MAX_FILE_MB} MB.
+          </>
+        }
       />
     </div>
   );

@@ -117,10 +117,18 @@ function validateRegistration(body, files) {
     }
   }
 
-  // ---------- Step 4: Camera-ready files (presence only; any file name is allowed.
-  // Extension, real content and size are verified in routes/registrations.js) ----------
-  ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((field) => {
-    if (!file(field)) errors[field] = 'This file is required.';
+  // ---------- Step 4: Camera-ready files ----------
+  const expectedNames = {
+    paperDocx: `fullpaper_${paperId}.docx`,
+    paperPdf: `fullpaper_${paperId}.pdf`,
+    copyrightForm: `Copyrightform_${paperId}.pdf`,
+  };
+  Object.entries(expectedNames).forEach(([field, expected]) => {
+    const f = file(field);
+    if (!f) errors[field] = 'This file is required.';
+    else if (!errors.paperId && f.originalname !== expected) {
+      errors[field] = `File must be named exactly "${expected}".`;
+    }
   });
 
   // ---------- Step 5: Payment ----------

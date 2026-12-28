@@ -3,6 +3,7 @@ import { STEPS, MAX_CO_AUTHORS, emptyAuthor, initialFiles, initialForm } from '.
 import {
   validateStep,
   validateUploadedFile,
+  validatePaperFileNames,
   isSubmittingAuthorValid,
   stepOfKey,
   withoutStep,
@@ -63,21 +64,52 @@ export default function App() {
   };
 
   const handleFieldChange = (field, value) => {
-    setForm((prev) => ({ ...prev, [field]: value }));
+    setForm((prev) => {
+      const updated = { ...prev, [field]: value };
+      // If Paper ID changes, immediately re-check Step 4 file names
+      if (field === 'paperId') {
+        const nameErrs = validatePaperFileNames(updated, files);
+        setErrors((prevErrs) => {
+          const next = { ...prevErrs };
+          delete next.paperId;
+          ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((k) => {
+            if (nameErrs[k]) next[k] = nameErrs[k];
+            else if (files[k]) delete next[k];
+          });
+          return next;
+        });
+      }
+      return updated;
+    });
 
-    if (field === 'idMode') clearError('idProof', 'idDriveLink');
-    else clearError(field);
+    if (field !== 'paperId') {
+      if (field === 'idMode') clearError('idProof', 'idDriveLink');
+      else clearError(field);
+    }
     setBannerError('');
   };
 
   const handleFileChange = (field, file) => {
-    setFiles((prev) => ({ ...prev, [field]: file }));
-    const err = file ? validateUploadedFile(field, file) : null;
-    setErrors((prev) => {
-      const next = { ...prev };
-      if (err) next[field] = err;
-      else delete next[field];
-      return next;
+    setFiles((prev) => {
+      const nextFiles = { ...prev, [field]: file };
+      if (['paperDocx', 'paperPdf', 'copyrightForm'].includes(field)) {
+        const nameErrs = validatePaperFileNames(form, nextFiles);
+        setErrors((prevErrs) => {
+          const next = { ...prevErrs };
+          if (nameErrs[field]) next[field] = nameErrs[field];
+          else delete next[field];
+          return next;
+        });
+      } else {
+        const err = file ? validateUploadedFile(field, file) : null;
+        setErrors((prevErrs) => {
+          const next = { ...prevErrs };
+          if (err) next[field] = err;
+          else delete next[field];
+          return next;
+        });
+      }
+      return nextFiles;
     });
     setBannerError('');
   };
@@ -381,6 +413,7 @@ export default function App() {
     setView('welcome');
   };
 
+  const hasCameraReadyFiles = Boolean(files.paperDocx || files.paperPdf || files.copyrightForm);
   const step4HasError = Boolean(errors.paperDocx || errors.paperPdf || errors.copyrightForm);
 
   return (
@@ -440,6 +473,7 @@ export default function App() {
                     onChange={handleFieldChange}
                     onBlurPaperId={handleBlurPaperId}
                     paperIdChecking={checking.paperId}
+                    hasCameraReadyFiles={hasCameraReadyFiles}
                   />
                 )}
 

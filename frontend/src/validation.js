@@ -7,6 +7,15 @@ export const DRIVE_PREFIX = 'https://drive.google.com/';
 
 const t = (v) => (typeof v === 'string' ? v.trim() : '');
 
+export function expectedFileNames(paperId) {
+  const id = t(paperId);
+  return {
+    paperDocx: `fullpaper_${id}.docx`,
+    paperPdf: `fullpaper_${id}.pdf`,
+    copyrightForm: `Copyrightform_${id}.pdf`,
+  };
+}
+
 /** Basic client-side file check: extension, MIME hint and size. */
 function checkFile(file, exts, mimes) {
   if (!file) return null;
@@ -63,11 +72,27 @@ const FILE_SPECS = {
   paymentProof: IMG_PDF,
 };
 
-/** Validate one selected file (extension, MIME hint, empty, 10 MB limit). Any file name is allowed. */
+/** Validate one selected file (extension, MIME hint, empty, 10 MB limit). */
 export function validateUploadedFile(field, file) {
   const spec = FILE_SPECS[field];
   if (!file || !spec) return null;
   return checkFile(file, spec.exts, spec.mimes);
+}
+
+/** Validate Step 4 camera-ready files for type, size, and exact Paper ID filename. */
+export function validatePaperFileNames(form, files) {
+  const errors = {};
+  const expected = expectedFileNames(form.paperId);
+  ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((key) => {
+    const f = files[key];
+    if (!f) return;
+    const typeErr = validateUploadedFile(key, f);
+    if (typeErr) errors[key] = typeErr;
+    else if (f.name !== expected[key]) {
+      errors[key] = `File must be named exactly "${expected[key]}".`;
+    }
+  });
+  return errors;
 }
 
 export function validateStep(step, form, files) {
@@ -138,12 +163,10 @@ export function validateStep(step, form, files) {
     ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((k) => {
       if (!files[k]) errors[k] = 'This file is required.';
     });
-    ['paperDocx', 'paperPdf', 'copyrightForm'].forEach((k) => {
-      if (files[k]) {
-        const e = validateUploadedFile(k, files[k]);
-        if (e) errors[k] = e;
-      }
-    });
+    Object.assign(errors, validatePaperFileNames(form, files));
+    if (!t(form.paperId)) {
+      errors.paperDocx = errors.paperDocx || 'Enter a valid Paper ID in Step 1 first.';
+    }
   }
 
   if (step === 4) {

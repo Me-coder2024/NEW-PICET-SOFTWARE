@@ -7,6 +7,7 @@ export default function Step1Paper({
   onChange,
   onBlurPaperId,
   paperIdChecking,
+  hasCameraReadyFiles,
 }) {
   return (
     <div className="step-fields">
@@ -27,6 +28,12 @@ export default function Step1Paper({
             : 'Letters, numbers, hyphens (-) and underscores (_) only. One registration per Paper ID.'
         }
       />
+
+      {hasCameraReadyFiles && (
+        <div className="inline-note">
+          Changing the Paper ID will re-check your uploaded file names in Step 4.
+        </div>
+      )}
 
       <TextField
         label="Paper Title"

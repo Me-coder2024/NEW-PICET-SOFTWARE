@@ -78,9 +78,10 @@ export function SelectField({ label, name, value, onChange, options, error, requ
   );
 }
 
-export function FileField({ label, name, file, onChange, accept, error, hint, instruction, required = true }) {
+export function FileField({ label, name, file, onChange, accept, error, hint, instruction, expectedName, required = true }) {
   const inputRef = useRef(null);
   const errId = `${name}-error`;
+  const nameOk = expectedName && file ? file.name === expectedName : null;
 
   return (
     <div className="field">
@@ -121,6 +122,7 @@ export function FileField({ label, name, file, onChange, accept, error, hint, in
               <span className="file-name" title={file.name}>{file.name}</span>
               <span className="file-size">
                 {formatBytes(file.size)}
+                {nameOk === true && <span className="name-ok"> · name matches</span>}
               </span>
             </div>
             <button type="button" className="link-btn" onClick={() => inputRef.current && inputRef.current.click()}>

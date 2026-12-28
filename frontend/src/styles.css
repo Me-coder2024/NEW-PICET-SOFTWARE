@@ -782,6 +782,17 @@ textarea {
   color: var(--ink-secondary);
 }
 
+.field-instruction code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--green-tint);
+  border: 1px solid var(--green-border);
+  color: var(--green-dark);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.79rem;
+  font-weight: 600;
+}
+
 .field-sub {
   margin: 0 0 6px;
   font-size: 0.84rem;

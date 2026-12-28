@@ -33,7 +33,7 @@ export default function Sidebar({ step, maxVisited, onJump, step4HasError }) {
                   </span>
                   <span className="side-text">
                     <strong>{s.title}</strong>
-                    <small>{hasWarn ? 'Check files' : s.subtitle}</small>
+                    <small>{hasWarn ? 'Check file names' : s.subtitle}</small>
                   </span>
                 </button>
               </li>
