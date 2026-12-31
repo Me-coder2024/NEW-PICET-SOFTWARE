@@ -23,11 +23,30 @@ import Step4CameraReady from './components/steps/Step4CameraReady';
 import Step5Payment from './components/steps/Step5Payment';
 
 const APP_MODE = (import.meta.env.VITE_APP_MODE || '').trim().toLowerCase(); // 'form' | 'admin' | '' (both in local dev)
+const PORTAL_VIEWS = new Set(['home', 'login', 'admin', 'staff', 'evaluator']);
+
+function resolvePortalFromPath(pathname) {
+  const p = pathname.toLowerCase();
+  if (p === '/home' || p.startsWith('/home/')) return 'home';
+  if (p === '/login' || p.startsWith('/login/')) return 'login';
+  if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
+  if (p === '/staff' || p.startsWith('/staff/')) return 'staff';
+  if (p === '/evaluator' || p.startsWith('/evaluator/')) return 'evaluator';
+  return null;
+}
 
 function resolveInitialView() {
   if (APP_MODE === 'form') return 'welcome';
-  return window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome';
+  return resolvePortalFromPath(window.location.pathname) || 'welcome';
 }
+
+const VIEW_TITLES = {
+  home: 'PiCET 2027 | Conference Home',
+  login: 'PiCET 2027 | Portal Sign In',
+  admin: 'PiCET 2027 | Admin Portal',
+  staff: 'PiCET 2027 | Staff Portal',
+  evaluator: 'PiCET 2027 | Evaluator Portal',
+};
 
 export default function App() {
   const [view, setView] = useState(resolveInitialView); // 'welcome' | 'form' | 'success' | 'admin'
@@ -48,11 +67,11 @@ export default function App() {
   const formTopRef = useRef(null);
   const stepScrollRef = useRef(null);
 
-  // Sync browser back/forward navigation between / and /admin (only when both modes are enabled)
+  // Sync browser back/forward navigation between /, /home, /admin, /staff, and /evaluator
   useEffect(() => {
     if (APP_MODE === 'form') return undefined;
     const onPopState = () => {
-      setView(window.location.pathname.toLowerCase().startsWith('/admin') ? 'admin' : 'welcome');
+      setView(resolvePortalFromPath(window.location.pathname) || 'welcome');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -60,9 +79,18 @@ export default function App() {
 
   // Keep the browser tab title accurate for each portal
   useEffect(() => {
-    document.title =
-      view === 'admin' ? 'PiCET 2027 | Admin Portal' : 'PiCET 2027 | Conference Registration';
+    document.title = VIEW_TITLES[view] || 'PiCET 2027 | Conference Registration';
   }, [view]);
+
+  const navigatePortal = (target) => {
+    if (APP_MODE === 'form') return;
+    const path = target === 'welcome' ? '/' : `/${target}`;
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setView(target);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const scrollFormTop = () => {
     if (stepScrollRef.current) {
@@ -439,14 +467,15 @@ export default function App() {
 
   const hasCameraReadyFiles = Boolean(files.paperDocx || files.paperPdf || files.copyrightForm);
   const step4HasError = Boolean(errors.paperDocx || errors.paperPdf || errors.copyrightForm);
+  const isPortalView = APP_MODE !== 'form' && PORTAL_VIEWS.has(view);
 
   return (
-    <main className={`page${view === 'admin' ? ' page-admin' : ''}`}>
-      {view !== 'admin' && <BackgroundRibbon />}
+    <main className={`page${isPortalView ? ' page-admin' : ''}`}>
+      {!isPortalView && <BackgroundRibbon />}
 
       {view === 'welcome' && <Welcome onStart={() => setView('form')} />}
 
-      {APP_MODE !== 'form' && view === 'admin' && <AdminPanel />}
+      {isPortalView && <AdminPanel portal={view} onNavigate={navigatePortal} />}
 
       {view === 'success' && receipt && (
         <SuccessView receipt={receipt} onRegisterAnother={handleRegisterAnother} />

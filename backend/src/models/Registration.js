@@ -32,6 +32,36 @@ const fileSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const evaluationSchema = new mongoose.Schema(
+  {
+    score: { type: Number, min: 0, max: 100, default: null },
+    decision: {
+      type: String,
+      enum: ['', 'Approved', 'Revision', 'Rejected'],
+      default: '',
+    },
+    remarks: { type: String, default: '', maxlength: 2000, trim: true },
+    evaluatedBy: { type: String, default: null },
+    evaluatedByName: { type: String, default: '' },
+    evaluatedAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
+const attendanceSchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: ['Pending', 'Present', 'Absent'],
+      default: 'Pending',
+    },
+    method: { type: String, default: '', maxlength: 80, trim: true },
+    recordedBy: { type: String, default: '', maxlength: 120, trim: true },
+    recordedAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
 const registrationSchema = new mongoose.Schema(
   {
     paperId: { type: String, required: true, maxlength: 50, trim: true },
@@ -51,6 +81,22 @@ const registrationSchema = new mongoose.Schema(
     },
     authors: { type: [authorSchema], default: [] },
     files: { type: [fileSchema], default: [] },
+
+    // Admin Portal management fields (optional with defaults for backwards compatibility)
+    adminRemarks: { type: String, default: '', maxlength: 1000, trim: true },
+    attendanceMode: {
+      type: String,
+      enum: ['Offline', 'Online'],
+      default: 'Offline',
+    },
+    assignedEvaluator: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'PortalUser',
+      default: null,
+    },
+    assignedEvaluatorName: { type: String, default: '', maxlength: 120 },
+    evaluation: { type: evaluationSchema, default: () => ({}) },
+    attendance: { type: attendanceSchema, default: () => ({}) },
   },
   {
     collection: 'registrations',

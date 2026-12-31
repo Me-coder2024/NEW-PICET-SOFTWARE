@@ -1,5 +1,20 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-const ADMIN_TOKEN_KEY = 'picet_admin_token';
+
+const PORTAL_STORAGE_KEYS = {
+  Admin: { token: 'picet_admin_token', user: 'picet_admin_user' },
+  Staff: { token: 'picet_staff_token', user: 'picet_staff_user' },
+  Evaluator: { token: 'picet_evaluator_token', user: 'picet_evaluator_user' },
+};
+
+let activePortalScope = 'Admin';
+
+function keysForScope(scope) {
+  return PORTAL_STORAGE_KEYS[scope] || PORTAL_STORAGE_KEYS[activePortalScope] || PORTAL_STORAGE_KEYS.Admin;
+}
+
+export function setPortalScope(scope) {
+  if (PORTAL_STORAGE_KEYS[scope]) activePortalScope = scope;
+}
 
 /** Check whether a Paper ID / Transaction ID is still free. Returns {} on network errors. */
 export async function checkAvailability(params) {
@@ -39,27 +54,40 @@ export function submitRegistration(formData, onProgress) {
   });
 }
 
-/* ==================== Admin API Helpers ==================== */
+/* ==================== Portal Auth & Storage Helpers ==================== */
 
-export function getAdminToken() {
+export function getAdminToken(scope) {
   try {
-    return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+    return sessionStorage.getItem(keysForScope(scope).token) || '';
   } catch {
     return '';
   }
 }
 
-export function clearAdminToken() {
+export function getAdminUser(scope) {
   try {
-    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    const raw = sessionStorage.getItem(keysForScope(scope).user);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAdminToken(scope) {
+  try {
+    const keys = keysForScope(scope);
+    sessionStorage.removeItem(keys.token);
+    sessionStorage.removeItem(keys.user);
   } catch {
     // ignore storage errors
   }
 }
 
-function saveAdminToken(token) {
+function saveAdminSession(token, user, scope) {
   try {
-    sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+    const keys = keysForScope(scope);
+    sessionStorage.setItem(keys.token, token);
+    sessionStorage.setItem(keys.user, JSON.stringify(user || { role: scope || activePortalScope, name: scope || activePortalScope }));
   } catch {
     // ignore storage errors
   }
@@ -68,6 +96,75 @@ function saveAdminToken(token) {
 function authHeaders(extra = {}) {
   const token = getAdminToken();
   return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra };
+}
+
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+function isTransientResponse(res, hasJsonMessage) {
+  if (TRANSIENT_STATUSES.has(res.status)) return true;
+  // Vite dev proxy emits an empty 500 response when the backend is restarting or briefly unreachable
+  return res.status === 500 && !hasJsonMessage;
+}
+
+function buildErrorMessage(res, body, path, fallback) {
+  if (body && body.message) return body.message;
+  if (res.status === 0 || isTransientResponse(res, false)) {
+    return `Server temporarily unreachable (HTTP ${res.status || 'network'} on ${path}). Check that the backend is running and try again.`;
+  }
+  return `${fallback} (HTTP ${res.status} on ${path})`;
+}
+
+async function fetchWithOneRetry(url, options, allowRetry) {
+  const attempt = async () => {
+    const res = await fetch(url, options);
+    const body = await res.json().catch(() => null);
+    return { res, body: body && typeof body === 'object' ? body : {} };
+  };
+
+  let lastErr = null;
+  for (let i = 0; i <= (allowRetry ? 1 : 0); i += 1) {
+    try {
+      const result = await attempt();
+      const hasMsg = Boolean(result.body && result.body.message);
+      if (allowRetry && i === 0 && !result.res.ok && isTransientResponse(result.res, hasMsg)) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+      return result;
+    } catch (err) {
+      lastErr = err;
+      if (allowRetry && i === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+    }
+  }
+  const err = new Error('Could not reach the server. Check that the backend is running and try again.');
+  err.status = 0;
+  err.cause = lastErr;
+  throw err;
+}
+
+async function apiJson(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  const canRetry = method === 'GET' || method === 'HEAD';
+  const { res, body } = await fetchWithOneRetry(
+    `${API_BASE}${path}`,
+    {
+      ...options,
+      cache: options.cache || 'no-store',
+      headers: authHeaders(
+        options.body ? { 'Content-Type': 'application/json', ...(options.headers || {}) } : options.headers || {}
+      ),
+    },
+    canRetry
+  );
+  if (!res.ok) {
+    const err = new Error(buildErrorMessage(res, body, path, 'Request failed'));
+    err.status = res.status;
+    throw err;
+  }
+  return body;
 }
 
 function triggerBlobDownload(blob, filename) {
@@ -95,21 +192,38 @@ function parseFilename(disposition, fallback) {
   return match ? match[1].trim() : fallback;
 }
 
-export async function adminLogin(password) {
-  const res = await fetch(`${API_BASE}/api/admin/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
-  });
-  const body = await res.json().catch(() => ({}));
+/**
+ * Login as master Admin ({ password }) or as a PortalUser account ({ email, password }).
+ */
+export async function adminLogin(payload, expectedRole) {
+  const baseBody = typeof payload === 'string' ? { password: payload } : { ...payload };
+  const roleScope = PORTAL_STORAGE_KEYS[expectedRole] ? expectedRole : '';
+  if (roleScope) baseBody.expectedRole = roleScope;
+
+  const { res, body: data } = await fetchWithOneRetry(
+    `${API_BASE}/api/admin/login`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(baseBody),
+    },
+    true
+  );
   if (!res.ok) {
-    const err = new Error(body.message || 'Login failed.');
+    const err = new Error(buildErrorMessage(res, data, '/api/admin/login', 'Login failed'));
     err.status = res.status;
     throw err;
   }
-  saveAdminToken(body.token);
-  return body;
+  saveAdminSession(data.token, data.user, roleScope || data.user?.role || activePortalScope);
+  return data;
 }
+
+export async function fetchPortalMe() {
+  return apiJson('/api/admin/me');
+}
+
+/* ==================== Registrations ==================== */
 
 export async function fetchAdminRegistrations(filters = {}) {
   const params = new URLSearchParams();
@@ -119,31 +233,81 @@ export async function fetchAdminRegistrations(filters = {}) {
   if (filters.sort) params.set('sort', filters.sort);
 
   const qs = params.toString();
-  const res = await fetch(`${API_BASE}/api/admin/registrations${qs ? `?${qs}` : ''}`, {
-    headers: authHeaders(),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(body.message || 'Failed to load registrations.');
-    err.status = res.status;
-    throw err;
-  }
-  return body;
+  return apiJson(`/api/admin/registrations${qs ? `?${qs}` : ''}`);
 }
 
 export async function deleteAdminRegistration(id) {
-  const res = await fetch(`${API_BASE}/api/admin/registrations/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: authHeaders(),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(body.message || 'Failed to delete registration.');
-    err.status = res.status;
-    throw err;
-  }
-  return body;
+  return apiJson(`/api/admin/registrations/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+export async function updateAdminRemark(id, adminRemarks) {
+  return apiJson(`/api/admin/registrations/${encodeURIComponent(id)}/remark`, {
+    method: 'PATCH',
+    body: JSON.stringify({ adminRemarks }),
+  });
+}
+
+/* ==================== Manage Portal Users (Admin) ==================== */
+
+export async function fetchPortalUsers() {
+  return apiJson('/api/admin/users');
+}
+
+export async function fetchEvaluators() {
+  return apiJson('/api/admin/evaluators');
+}
+
+export async function createPortalUser(payload) {
+  return apiJson('/api/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updatePortalUser(id, payload) {
+  return apiJson(`/api/admin/users/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deletePortalUser(id) {
+  return apiJson(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/* ==================== Evaluator Assignment & Scoring ==================== */
+
+export async function assignEvaluatorToPaper(id, evaluatorId) {
+  return apiJson(`/api/admin/registrations/${encodeURIComponent(id)}/assign`, {
+    method: 'PATCH',
+    body: JSON.stringify({ evaluatorId: evaluatorId || '' }),
+  });
+}
+
+export async function submitPaperEvaluation(id, payload) {
+  return apiJson(`/api/admin/registrations/${encodeURIComponent(id)}/evaluate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ==================== Attendance & Staff Operations ==================== */
+
+export async function updateAttendanceMode(id, attendanceMode) {
+  return apiJson(`/api/admin/registrations/${encodeURIComponent(id)}/attendance-mode`, {
+    method: 'PATCH',
+    body: JSON.stringify({ attendanceMode }),
+  });
+}
+
+export async function recordPaperAttendance(id, payload) {
+  return apiJson(`/api/admin/registrations/${encodeURIComponent(id)}/attendance`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ==================== Exports & File Downloads ==================== */
 
 export async function downloadAdminExport(format, filters = {}) {
   const params = new URLSearchParams();

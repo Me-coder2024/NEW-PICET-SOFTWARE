@@ -1,15 +1,29 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, TRACKS } from '../constants';
 import {
   adminLogin,
+  assignEvaluatorToPaper,
   clearAdminToken,
+  createPortalUser,
   deleteAdminRegistration,
+  deletePortalUser,
   downloadAdminExport,
   downloadAdminFile,
   fetchAdminRegistrations,
+  fetchEvaluators,
+  fetchPortalMe,
+  fetchPortalUsers,
   getAdminToken,
+  getAdminUser,
+  recordPaperAttendance,
+  setPortalScope,
+  submitPaperEvaluation,
+  updateAdminRemark,
+  updateAttendanceMode,
+  updatePortalUser,
 } from '../api';
 import Logos from './Logos';
+import { EvaluateModal, RemarkModal, UserAccountModal } from './PortalModals';
 import '../admin.css';
 
 const FILE_TYPE_LABELS = {
@@ -20,15 +34,28 @@ const FILE_TYPE_LABELS = {
   payment_proof: 'Payment Proof',
 };
 
-const NAV_ITEMS = [
-  { key: 'overview', label: 'Home' },
-  { key: 'registrations', label: 'Registrations' },
-  { key: 'abstracts', label: 'Abstracts' },
-  { key: 'authors', label: 'Authors & Payments' },
-  { key: 'files', label: 'Files & Exports' },
-];
+const ROLE_MENUS = {
+  Admin: [
+    { key: 'overview', label: 'Home' },
+    { key: 'registrations', label: 'Registrations' },
+    { key: 'abstracts', label: 'Abstracts' },
+    { key: 'users', label: 'Manage Users' },
+    { key: 'evaluator', label: 'Assign Evaluator' },
+    { key: 'attendance', label: 'Staff & Attendance' },
+    { key: 'authors', label: 'Authors & Payments' },
+    { key: 'files', label: 'Files & Exports' },
+  ],
+  Staff: [
+    { key: 'overview', label: 'Home' },
+    { key: 'participants', label: 'Participant List' },
+    { key: 'attendance', label: 'Record Attendance' },
+  ],
+  Evaluator: [
+    { key: 'overview', label: 'Home' },
+    { key: 'assigned', label: 'Assigned Abstracts' },
+  ],
+};
 
-/* Icons matched directly from origin/admin-portal (icons.js) */
 function Icon({ name }) {
   const props = {
     width: 17,
@@ -57,6 +84,7 @@ function Icon({ name }) {
         </svg>
       );
     case 'registrations':
+    case 'assigned':
       return (
         <svg {...props}>
           <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
@@ -72,6 +100,8 @@ function Icon({ name }) {
           <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
         </svg>
       );
+    case 'users':
+    case 'participants':
     case 'authors':
       return (
         <svg {...props}>
@@ -81,19 +111,30 @@ function Icon({ name }) {
           <path d="M16 3.13a4 4 0 0 1 0 7.75" />
         </svg>
       );
+    case 'evaluator':
+      return (
+        <svg {...props}>
+          <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+          <path d="m9 14 2 2 4-4" />
+        </svg>
+      );
+    case 'attendance':
+      return (
+        <svg {...props}>
+          <path d="m3 17 2 2 4-4" />
+          <path d="m3 7 2 2 4-4" />
+          <path d="M13 6h8" />
+          <path d="M13 12h8" />
+          <path d="M13 18h8" />
+        </svg>
+      );
     case 'files':
       return (
         <svg {...props}>
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
           <polyline points="7 10 12 15 17 10" />
           <line x1="12" y1="15" x2="12" y2="3" />
-        </svg>
-      );
-    case 'card':
-      return (
-        <svg {...props}>
-          <rect width="20" height="14" x="2" y="5" rx="2" />
-          <line x1="2" y1="10" x2="22" y2="10" />
         </svg>
       );
     case 'shield':
@@ -147,6 +188,19 @@ function Icon({ name }) {
   }
 }
 
+function decisionBadgeClass(decision) {
+  if (decision === 'Approved') return 'ap-badge-green';
+  if (decision === 'Revision') return 'ap-badge-amber';
+  if (decision === 'Rejected') return 'ap-badge-red';
+  return 'ap-badge-slate';
+}
+
+function attendanceBadgeClass(status) {
+  if (status === 'Present') return 'ap-badge-green';
+  if (status === 'Absent') return 'ap-badge-red';
+  return 'ap-badge-amber';
+}
+
 function formatBytes(bytes) {
   if (!bytes && bytes !== 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -172,9 +226,62 @@ function getSubmittingAuthor(reg) {
   return authors.find((a) => a.isSubmitting) || authors[0] || null;
 }
 
-export default function AdminPanel() {
-  const [authed, setAuthed] = useState(() => Boolean(getAdminToken()));
-  const [authScreen, setAuthScreen] = useState('home'); // 'home' | 'login'
+const EMPTY_STATS = {
+  totalRegistrations: 0,
+  totalAuthors: 0,
+  totalFiles: 0,
+  assignedCount: 0,
+  evaluatedCount: 0,
+  presentCount: 0,
+  offlineCount: 0,
+  onlineCount: 0,
+  totalPortalUsers: 0,
+  totalStaff: 0,
+  totalEvaluators: 0,
+  totalAdmins: 0,
+  byTrack: {},
+  byCategory: {},
+};
+
+const PORTAL_ROLE_MAP = {
+  admin: 'Admin',
+  staff: 'Staff',
+  evaluator: 'Evaluator',
+};
+
+const PORTAL_COPY = {
+  Admin: {
+    badge: 'Admin Portal',
+    title: 'Admin Sign In',
+    subtitle: 'Sign in with your master Admin password or Admin account.',
+    hint: 'Use the master password from backend/.env or an Admin account.',
+  },
+  Staff: {
+    badge: 'Staff Portal',
+    title: 'Staff Sign In',
+    subtitle: 'Sign in with your assigned Staff email and password.',
+    hint: 'Staff accounts are created by Admin under Manage Users.',
+  },
+  Evaluator: {
+    badge: 'Evaluator Portal',
+    title: 'Evaluator Sign In',
+    subtitle: 'Sign in with your assigned Evaluator email and password.',
+    hint: 'Evaluator accounts are created by Admin under Manage Users.',
+  },
+};
+
+export default function AdminPanel({ portal = 'home', onNavigate }) {
+  const portalRole = PORTAL_ROLE_MAP[portal] || null;
+  if (portalRole) setPortalScope(portalRole);
+
+  const [authed, setAuthed] = useState(() =>
+    Boolean(portalRole && getAdminToken(portalRole))
+  );
+  const [currentUser, setCurrentUser] = useState(
+    () => (portalRole && getAdminUser(portalRole)) || { role: portalRole || 'Admin', name: portalRole || 'Admin' }
+  );
+  const [loginMode, setLoginMode] = useState(portalRole === 'Admin' ? 'master' : 'account'); // 'master' | 'account'
+  const [loginEmail, setLoginEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -184,13 +291,9 @@ export default function AdminPanel() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [registrations, setRegistrations] = useState([]);
-  const [stats, setStats] = useState({
-    totalRegistrations: 0,
-    totalAuthors: 0,
-    totalFiles: 0,
-    byTrack: {},
-    byCategory: {},
-  });
+  const [stats, setStats] = useState(EMPTY_STATS);
+  const [portalUsers, setPortalUsers] = useState([]);
+  const [evaluators, setEvaluators] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -199,13 +302,90 @@ export default function AdminPanel() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [trackFilter, setTrackFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
   const [sortMode, setSortMode] = useState('paperId');
 
-  const [exporting, setExporting] = useState(''); // 'pdf' | 'docx' | 'csv' | ''
+  // Staff attendance quick form selection
+  const [qrPaperId, setQrPaperId] = useState('');
+  const [onlinePaperId, setOnlinePaperId] = useState('');
+
+  // Modals & busy flags
+  const [exporting, setExporting] = useState('');
   const [downloadingFile, setDownloadingFile] = useState('');
   const [selected, setSelected] = useState(null);
+  const [remarkTarget, setRemarkTarget] = useState(null);
+  const [evalTarget, setEvalTarget] = useState(null);
+  const [userModal, setUserModal] = useState(null); // null | { editing: user|null }
+  const [modalBusy, setModalBusy] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState('');
   const [deletingId, setDeletingId] = useState('');
+
+  const role = portalRole || currentUser?.role || 'Admin';
+  const menuItems = ROLE_MENUS[role] || ROLE_MENUS.Admin;
+  const skipNextMeVerifyRef = useRef(false);
+  const loadSeqRef = useRef(0);
+
+  const goPortal = useCallback(
+    (target) => {
+      setLoginError('');
+      setError('');
+      if (onNavigate) {
+        onNavigate(target);
+      } else {
+        const nextPath = `/${target}`;
+        if (window.location.pathname !== nextPath) window.history.pushState({}, '', nextPath);
+      }
+    },
+    [onNavigate]
+  );
+
+  // Sync session & UI state whenever the user navigates between /home, /admin, /staff, and /evaluator
+  useEffect(() => {
+    loadSeqRef.current += 1;
+    setSidebarOpen(false);
+    setSelected(null);
+    setRemarkTarget(null);
+    setEvalTarget(null);
+    setUserModal(null);
+    setConfirmDeleteId('');
+    setConfirmDeleteUserId('');
+    setError('');
+    setLoginError('');
+    setPassword('');
+    setActivePage('overview');
+
+    if (!portalRole) {
+      setAuthed(false);
+      setRegistrations([]);
+      setPortalUsers([]);
+      setEvaluators([]);
+      return;
+    }
+
+    setPortalScope(portalRole);
+    const token = getAdminToken(portalRole);
+    const savedUser = getAdminUser(portalRole);
+    const validSession = Boolean(token && (!savedUser?.role || savedUser.role === portalRole));
+
+    setLoginMode(portalRole === 'Staff' || portalRole === 'Evaluator' ? 'account' : 'master');
+    setCurrentUser(savedUser || { role: portalRole, name: portalRole });
+    setAuthed(validSession);
+    if (!validSession) {
+      setRegistrations([]);
+      setPortalUsers([]);
+      setEvaluators([]);
+    }
+  }, [portal, portalRole]);
+
+  const handleAuthExpired = useCallback(
+    (msg = 'Your session expired. Please sign in again.') => {
+      if (portalRole) clearAdminToken(portalRole);
+      setAuthed(false);
+      setLoginError(msg);
+    },
+    [portalRole]
+  );
 
   useEffect(() => {
     const id = setTimeout(() => setDebouncedQuery(searchInput.trim()), 250);
@@ -219,19 +399,50 @@ export default function AdminPanel() {
   }, [toast]);
 
   useEffect(() => {
-    if (!selected) return undefined;
     const onKey = (e) => {
       if (e.key === 'Escape') {
         setSelected(null);
+        setRemarkTarget(null);
+        setEvalTarget(null);
+        setUserModal(null);
         setConfirmDeleteId('');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selected]);
+  }, []);
+
+  // Verify stored token & refresh role when restoring an existing session
+  useEffect(() => {
+    if (!authed || !portalRole || !getAdminToken(portalRole)) return;
+    if (skipNextMeVerifyRef.current) {
+      skipNextMeVerifyRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    setPortalScope(portalRole);
+    fetchPortalMe()
+      .then((res) => {
+        if (!cancelled && res.user) {
+          if (res.user.role !== portalRole) {
+            handleAuthExpired(`Please sign in with a ${portalRole} account.`);
+          } else {
+            setCurrentUser(res.user);
+          }
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err.status === 401) handleAuthExpired();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authed, portalRole, handleAuthExpired]);
 
   const loadData = useCallback(async () => {
-    if (!authed) return;
+    if (!authed || !portalRole || !getAdminToken(portalRole)) return;
+    setPortalScope(portalRole);
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError('');
     try {
@@ -241,62 +452,123 @@ export default function AdminPanel() {
         category: categoryFilter,
         sort: sortMode,
       });
+      if (seq !== loadSeqRef.current) return;
       setRegistrations(data.registrations || []);
-      setStats(
-        data.stats || {
-          totalRegistrations: 0,
-          totalAuthors: 0,
-          totalFiles: 0,
-          byTrack: {},
-          byCategory: {},
+      setStats({ ...EMPTY_STATS, ...(data.stats || {}) });
+
+      if (role === 'Admin') {
+        const [usersResult, evalResult] = await Promise.allSettled([
+          fetchPortalUsers(),
+          fetchEvaluators(),
+        ]);
+        if (seq !== loadSeqRef.current) return;
+
+        const failedAuth =
+          (usersResult.status === 'rejected' && usersResult.reason?.status === 401) ||
+          (evalResult.status === 'rejected' && evalResult.reason?.status === 401);
+        if (failedAuth) {
+          handleAuthExpired();
+          return;
         }
-      );
-    } catch (err) {
-      if (err.status === 401) {
-        clearAdminToken();
-        setAuthed(false);
-        setAuthScreen('login');
-        setLoginError('Your session expired. Please sign in again.');
-      } else {
-        setError(err.message || 'Could not load registrations.');
+
+        if (usersResult.status === 'fulfilled') {
+          setPortalUsers(usersResult.value.users || []);
+        }
+        if (evalResult.status === 'fulfilled') {
+          setEvaluators(evalResult.value.evaluators || []);
+        }
+
+        const subErr =
+          usersResult.status === 'rejected'
+            ? usersResult.reason
+            : evalResult.status === 'rejected'
+              ? evalResult.reason
+              : null;
+        if (subErr) {
+          setError(subErr.message || 'Could not load portal user accounts.');
+        }
       }
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Could not load portal data.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
-  }, [authed, debouncedQuery, trackFilter, categoryFilter, sortMode]);
+  }, [authed, role, debouncedQuery, trackFilter, categoryFilter, sortMode, handleAuthExpired]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  // Keep Staff attendance dropdowns pointing at valid rows
+  useEffect(() => {
+    if (registrations.length && !registrations.some((r) => r.id === qrPaperId)) {
+      setQrPaperId(registrations[0].id);
+    }
+    const online = registrations.filter((r) => r.attendanceMode === 'Online');
+    if (online.length && !online.some((r) => r.id === onlinePaperId)) {
+      setOnlinePaperId(online[0].id);
+    } else if (!online.length) {
+      setOnlinePaperId('');
+    }
+  }, [registrations, qrPaperId, onlinePaperId]);
+
   const handleLogin = async (e) => {
     e.preventDefault();
+    const isUnifiedLogin = portal === 'login';
+    const isAccountMode =
+      (portalRole && portalRole !== 'Admin') || loginMode === 'account';
+    if (isAccountMode && !loginEmail.trim()) {
+      setLoginError('Please enter your email address.');
+      return;
+    }
     if (!password) {
-      setLoginError('Please enter the admin password.');
+      setLoginError('Please enter your password.');
       return;
     }
     setLoginBusy(true);
     setLoginError('');
     try {
-      await adminLogin(password);
+      const payload = isAccountMode
+        ? { email: loginEmail.trim().toLowerCase(), password }
+        : { password };
+      if (portalRole) setPortalScope(portalRole);
+      const res = await adminLogin(payload, isUnifiedLogin ? undefined : portalRole);
+      const resolvedRole = res.user?.role || portalRole || 'Admin';
+      setPortalScope(resolvedRole);
+      skipNextMeVerifyRef.current = true;
+      setCurrentUser(res.user || { role: resolvedRole, name: resolvedRole });
       setPassword('');
+      setError('');
+      setActivePage('overview');
       setAuthed(true);
+      if (isUnifiedLogin) {
+        goPortal(resolvedRole.toLowerCase());
+      }
     } catch (err) {
-      setLoginError(err.message || 'Incorrect password.');
+      setLoginError(err.message || 'Login failed.');
     } finally {
       setLoginBusy(false);
     }
   };
 
   const handleLogout = () => {
-    clearAdminToken();
+    if (portalRole) clearAdminToken(portalRole);
     setAuthed(false);
-    setAuthScreen('home');
+    setCurrentUser({ role: portalRole || 'Admin', name: portalRole || 'Admin' });
+    setActivePage('overview');
     setRegistrations([]);
+    setPortalUsers([]);
+    setEvaluators([]);
     setSelected(null);
+    setRemarkTarget(null);
+    setEvalTarget(null);
+    setUserModal(null);
     setError('');
     setLoginError('');
     setSidebarOpen(false);
+    goPortal('home');
   };
 
   const handleExport = async (format) => {
@@ -317,14 +589,8 @@ export default function AdminPanel() {
             : 'Registrations CSV downloaded.';
       setToast(label);
     } catch (err) {
-      if (err.status === 401) {
-        clearAdminToken();
-        setAuthed(false);
-        setAuthScreen('login');
-        setLoginError('Your session expired. Please sign in again.');
-      } else {
-        setError(err.message || 'Failed to download export.');
-      }
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to download export.');
     } finally {
       setExporting('');
     }
@@ -338,14 +604,8 @@ export default function AdminPanel() {
       await downloadAdminFile(regId, file.fileType, file.originalName);
       setToast(`Downloaded ${file.originalName}`);
     } catch (err) {
-      if (err.status === 401) {
-        clearAdminToken();
-        setAuthed(false);
-        setAuthScreen('login');
-        setLoginError('Your session expired. Please sign in again.');
-      } else {
-        setError(err.message || 'Could not download file.');
-      }
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Could not download file.');
     } finally {
       setDownloadingFile('');
     }
@@ -361,16 +621,133 @@ export default function AdminPanel() {
       setToast('Registration deleted.');
       await loadData();
     } catch (err) {
-      if (err.status === 401) {
-        clearAdminToken();
-        setAuthed(false);
-        setAuthScreen('login');
-        setLoginError('Your session expired. Please sign in again.');
-      } else {
-        setError(err.message || 'Failed to delete registration.');
-      }
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to delete registration.');
     } finally {
       setDeletingId('');
+    }
+  };
+
+  const handleSaveRemark = async (id, text) => {
+    setModalBusy(true);
+    setError('');
+    try {
+      await updateAdminRemark(id, text);
+      setRemarkTarget(null);
+      setToast('Admin remark saved.');
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to save remark.');
+    } finally {
+      setModalBusy(false);
+    }
+  };
+
+  const handleAssignEvaluator = async (regId, evaluatorId) => {
+    setError('');
+    try {
+      await assignEvaluatorToPaper(regId, evaluatorId);
+      setToast(evaluatorId ? 'Evaluator assigned.' : 'Evaluator unassigned.');
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to assign evaluator.');
+    }
+  };
+
+  const handleSaveEvaluation = async (regId, payload) => {
+    setModalBusy(true);
+    setError('');
+    try {
+      await submitPaperEvaluation(regId, payload);
+      setEvalTarget(null);
+      setToast('Evaluation submitted.');
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to submit evaluation.');
+    } finally {
+      setModalBusy(false);
+    }
+  };
+
+  const handleModeChange = async (regId, attendanceMode) => {
+    setError('');
+    try {
+      await updateAttendanceMode(regId, attendanceMode);
+      setToast(`Attendance mode updated to ${attendanceMode}.`);
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to update attendance mode.');
+    }
+  };
+
+  const handleRecordAttendance = async (regId, status, method) => {
+    if (!regId) return;
+    setError('');
+    try {
+      await recordPaperAttendance(regId, { status, method });
+      setToast(`Attendance marked ${status} (${method}).`);
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to record attendance.');
+    }
+  };
+
+  const handleSaveUser = async (userId, payload) => {
+    setModalBusy(true);
+    setError('');
+    try {
+      if (userId) {
+        await updatePortalUser(userId, payload);
+        setToast('Account updated.');
+      } else {
+        const res = await createPortalUser(payload);
+        const es = res?.emailStatus;
+        if (es && es.sent) {
+          setToast(`${payload.role} account created and email sent to ${payload.email}.`);
+        } else if (es && !es.skipped && es.reason) {
+          setToast(`${payload.role} account created (email not sent).`);
+          setError(`Account created, but email could not be sent: ${es.reason}`);
+        } else {
+          setToast(`${payload.role} account created.`);
+        }
+      }
+      setUserModal(null);
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to save account.');
+    } finally {
+      setModalBusy(false);
+    }
+  };
+
+  const handleToggleUserActive = async (user) => {
+    setError('');
+    try {
+      await updatePortalUser(user.id, { active: !user.active });
+      setToast(`${user.name} ${user.active ? 'deactivated' : 'activated'}.`);
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to update account status.');
+    }
+  };
+
+  const handleDeleteUser = async (userId) => {
+    setError('');
+    try {
+      await deletePortalUser(userId);
+      setConfirmDeleteUserId('');
+      setToast('Account removed.');
+      await loadData();
+    } catch (err) {
+      if (err.status === 401) handleAuthExpired();
+      else setError(err.message || 'Failed to remove account.');
     }
   };
 
@@ -381,6 +758,7 @@ export default function AdminPanel() {
     setDebouncedQuery('');
     setTrackFilter('');
     setCategoryFilter('');
+    setRoleFilter('');
     setSortMode('paperId');
   };
 
@@ -389,7 +767,17 @@ export default function AdminPanel() {
     setSidebarOpen(false);
   };
 
-  // Derived rows for Authors & Payments tab
+  const filteredPortalUsers = useMemo(() => {
+    const q = debouncedQuery.toLowerCase();
+    return portalUsers.filter((u) => {
+      if (roleFilter && u.role !== roleFilter) return false;
+      if (!q) return true;
+      return `${u.name} ${u.email} ${u.role} ${u.affiliation} ${u.contact}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [portalUsers, roleFilter, debouncedQuery]);
+
   const authorRows = useMemo(() => {
     const rows = [];
     registrations.forEach((reg) => {
@@ -407,29 +795,37 @@ export default function AdminPanel() {
     return rows;
   }, [registrations]);
 
-  // Derived rows for Files & Exports tab
   const fileRows = useMemo(() => {
     const rows = [];
     registrations.forEach((reg) => {
       (reg.files || []).forEach((file) => {
-        rows.push({
-          key: `${reg.id}-${file.fileType}`,
-          reg,
-          file,
-        });
+        rows.push({ key: `${reg.id}-${file.fileType}`, reg, file });
       });
     });
     return rows;
   }, [registrations]);
 
-  const recentRegistrations = useMemo(() => {
-    return [...registrations]
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-      .slice(0, 6);
-  }, [registrations]);
+  const recentRegistrations = useMemo(
+    () => [...registrations].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
+    [registrations]
+  );
 
-  /* ==================== Home Page (before Admin Sign In) ==================== */
-  if (!authed && authScreen === 'home') {
+  const recentEvaluations = useMemo(
+    () =>
+      registrations
+        .filter((r) => r.evaluation && typeof r.evaluation.score === 'number')
+        .sort((a, b) => new Date(b.evaluation.evaluatedAt || 0) - new Date(a.evaluation.evaluatedAt || 0))
+        .slice(0, 6),
+    [registrations]
+  );
+
+  const onlineParticipants = useMemo(
+    () => registrations.filter((r) => r.attendanceMode === 'Online'),
+    [registrations]
+  );
+
+  /* ==================== Home Page (/home) ==================== */
+  if (portal === 'home') {
     return (
       <div className="ap-root ap-home-page">
         <header className="ap-home-nav">
@@ -452,11 +848,7 @@ export default function AdminPanel() {
             <button
               type="button"
               className="ap-btn ap-btn-primary"
-              onClick={() => {
-                setLoginError('');
-                setAuthScreen('login');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
+              onClick={() => goPortal('login')}
             >
               Login &rarr;
             </button>
@@ -479,21 +871,14 @@ export default function AdminPanel() {
               <button
                 type="button"
                 className="ap-btn ap-btn-primary ap-btn-lg"
-                onClick={() => {
-                  setLoginError('');
-                  setAuthScreen('login');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onClick={() => goPortal('login')}
               >
                 Login &rarr;
               </button>
             </div>
 
             <div className="ap-partners-card">
-              <img
-                src="/logos/partners-banner.png"
-                alt="PiCET Associated Partners"
-              />
+              <img src="/logos/partners-banner.png" alt="PiCET Associated Partners" />
             </div>
           </div>
         </section>
@@ -570,23 +955,33 @@ export default function AdminPanel() {
     );
   }
 
-  /* ==================== Login Screen (admin-portal auth-card) ==================== */
-  if (!authed) {
+  /* ==================== Login Screen (/login, /admin, /staff, /evaluator) ==================== */
+  if (!authed || portal === 'login') {
+    const isUnifiedLogin = portal === 'login';
+    const copy = isUnifiedLogin
+      ? {
+          badge: 'Admin · Staff · Evaluator',
+          title: 'Portal Sign In',
+          subtitle: 'Choose your sign-in method to continue.',
+          hint: 'Staff & Evaluator accounts are created by Admin under Manage Users.',
+        }
+      : PORTAL_COPY[portalRole] || PORTAL_COPY.Admin;
+    const showTabs = isUnifiedLogin || portalRole === 'Admin';
+    const showAccountFields = (portalRole && portalRole !== 'Admin') || loginMode === 'account';
+
     return (
       <div className="ap-root ap-auth-page">
         <div className="ap-auth-topbar">
           <button
             type="button"
             className="ap-btn ap-btn-secondary ap-btn-sm"
-            onClick={() => {
-              setLoginError('');
-              setAuthScreen('home');
-            }}
+            onClick={() => goPortal('home')}
           >
             &larr; Back to Home
           </button>
-          <span className="ap-badge ap-badge-green">Admin Portal</span>
+          <span className="ap-badge ap-badge-green">{copy.badge}</span>
         </div>
+
         <div className="ap-auth-card">
           <section className="ap-auth-left">
             <div>
@@ -609,10 +1004,18 @@ export default function AdminPanel() {
 
             <div className="ap-auth-illustration">
               <div className="ap-auth-ill-kicker">Secure &amp; Trusted Portal</div>
-              <div className="ap-auth-ill-title">Admin Conference Workspace</div>
+              <div className="ap-auth-ill-title">
+                {isUnifiedLogin ? 'Role-Based Conference Workspace' : copy.badge}
+              </div>
               <p className="ap-auth-ill-desc">
-                Manage submitted papers, inspect authors &amp; payment proofs, download uploaded
-                files, and export the formatted Abstract Book (INDEX + Abstracts).
+                {isUnifiedLogin &&
+                  'Sign in with your master Admin password or your assigned Staff / Evaluator account to open your dedicated portal.'}
+                {!isUnifiedLogin && portalRole === 'Admin' &&
+                  'Manage registrations, user accounts, evaluator assignments, attendance tracking & Abstract Book exports.'}
+                {!isUnifiedLogin && portalRole === 'Staff' &&
+                  'View conference participants, verify offline/online modes, and record check-in attendance.'}
+                {!isUnifiedLogin && portalRole === 'Evaluator' &&
+                  'Review assigned papers, download manuscripts, and submit evaluation scores & decisions.'}
               </p>
             </div>
           </section>
@@ -623,9 +1026,38 @@ export default function AdminPanel() {
             </div>
 
             <div className="ap-auth-title">
-              <h2>Admin Sign In</h2>
-              <p>Enter your admin password to access conference registration data.</p>
+              <h2>{copy.title}</h2>
+              <p>{copy.subtitle}</p>
             </div>
+
+            {showTabs && (
+              <div className="ap-auth-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginMode === 'master'}
+                  className={`ap-auth-tab ${loginMode === 'master' ? 'active' : ''}`}
+                  onClick={() => {
+                    setLoginMode('master');
+                    setLoginError('');
+                  }}
+                >
+                  {isUnifiedLogin ? 'Admin Password' : 'Master Password'}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginMode === 'account'}
+                  className={`ap-auth-tab ${loginMode === 'account' ? 'active' : ''}`}
+                  onClick={() => {
+                    setLoginMode('account');
+                    setLoginError('');
+                  }}
+                >
+                  {isUnifiedLogin ? 'Staff / Evaluator' : 'Admin Account'}
+                </button>
+              </div>
+            )}
 
             {loginError && (
               <div className="ap-alert" role="alert">
@@ -634,20 +1066,43 @@ export default function AdminPanel() {
             )}
 
             <form onSubmit={handleLogin}>
+              {showAccountFields && (
+                <div className="ap-form-group">
+                  <label htmlFor="portal-email">Email Address</label>
+                  <input
+                    id="portal-email"
+                    type="email"
+                    className="ap-input"
+                    placeholder="you@paruluniversity.ac.in"
+                    value={loginEmail}
+                    onChange={(e) => {
+                      setLoginEmail(e.target.value);
+                      setLoginError('');
+                    }}
+                    autoComplete="username"
+                    autoFocus
+                  />
+                </div>
+              )}
+
               <div className="ap-form-group">
-                <label htmlFor="admin-password">Admin Password</label>
+                <label htmlFor="admin-password">
+                  {showAccountFields ? 'Password' : 'Master Admin Password'}
+                </label>
                 <div className="ap-pw-wrap">
                   <input
                     id="admin-password"
                     type={showPassword ? 'text' : 'password'}
                     className="ap-input"
-                    placeholder="Enter admin password"
+                    placeholder={
+                      showAccountFields ? 'Enter your password' : 'Enter admin password'
+                    }
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       setLoginError('');
                     }}
-                    autoFocus
+                    autoFocus={!showAccountFields}
                     autoComplete="current-password"
                   />
                   <button
@@ -660,12 +1115,22 @@ export default function AdminPanel() {
                 </div>
               </div>
 
+              {showAccountFields && (
+                <p className="ap-role-hint" style={{ marginBottom: 14 }}>
+                  {copy.hint}
+                </p>
+              )}
+
               <button
                 type="submit"
                 className="ap-btn ap-btn-primary ap-btn-lg ap-btn-full"
                 disabled={loginBusy}
               >
-                {loginBusy ? 'Signing in...' : 'Sign In to Admin Portal'}
+                {loginBusy
+                  ? 'Signing in...'
+                  : isUnifiedLogin
+                    ? 'Sign In →'
+                    : `Sign In to ${portalRole} →`}
               </button>
             </form>
           </section>
@@ -723,10 +1188,10 @@ export default function AdminPanel() {
       <div className="ap-filter-meta">
         <span>
           Showing <strong>{registrations.length}</strong> of{' '}
-          <strong>{stats.totalRegistrations}</strong> registration
+          <strong>{stats.totalRegistrations}</strong> paper
           {stats.totalRegistrations === 1 ? '' : 's'}
         </span>
-        {hasFilters && (
+        {hasFilters && role === 'Admin' && (
           <span className="ap-filter-note">
             PDF / Word / CSV exports will include these filtered entries.
           </span>
@@ -735,7 +1200,9 @@ export default function AdminPanel() {
     </>
   );
 
-  /* ==================== Admin Dashboard Shell ==================== */
+  const initials = (currentUser?.name || role).slice(0, 2).toUpperCase();
+
+  /* ==================== Authenticated Role Shell ==================== */
   return (
     <div className="ap-root">
       <div className="ap-shell">
@@ -753,11 +1220,11 @@ export default function AdminPanel() {
               </span>
               <span>PiCET</span>
             </div>
-            <span className="ap-role-pill">Admin Portal</span>
+            <span className="ap-role-pill">{role} Portal</span>
           </div>
 
-          <nav className="ap-sidebar-nav" aria-label="Admin sections">
-            {NAV_ITEMS.map((item) => (
+          <nav className="ap-sidebar-nav" aria-label="Portal sections">
+            {menuItems.map((item) => (
               <button
                 key={item.key}
                 type="button"
@@ -794,20 +1261,22 @@ export default function AdminPanel() {
                   placeholder="Search Paper ID, title, author, email, or transaction ID..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  aria-label="Search registrations"
+                  aria-label="Global search"
                 />
               </div>
             </div>
 
             <div className="ap-topbar-right">
-              <button
-                type="button"
-                className="ap-btn ap-btn-primary ap-btn-sm"
-                onClick={() => handleExport('pdf')}
-                disabled={Boolean(exporting)}
-              >
-                {exporting === 'pdf' ? 'Preparing PDF...' : '↓ Abstract Book PDF'}
-              </button>
+              {role === 'Admin' && (
+                <button
+                  type="button"
+                  className="ap-btn ap-btn-primary ap-btn-sm"
+                  onClick={() => handleExport('pdf')}
+                  disabled={Boolean(exporting)}
+                >
+                  {exporting === 'pdf' ? 'Preparing PDF...' : '↓ Abstract Book PDF'}
+                </button>
+              )}
               <button
                 type="button"
                 className="ap-btn ap-btn-secondary ap-btn-sm ap-topbar-hide-sm"
@@ -817,8 +1286,8 @@ export default function AdminPanel() {
                 {loading ? 'Loading...' : '↻ Refresh'}
               </button>
               <div className="ap-user-chip ap-topbar-hide-sm">
-                <span className="ap-user-avatar">AD</span>
-                <span>Admin</span>
+                <span className="ap-user-avatar">{initials}</span>
+                <span>{currentUser?.name || role}</span>
               </div>
             </div>
           </header>
@@ -830,15 +1299,15 @@ export default function AdminPanel() {
               </div>
             )}
 
-            {/* ---------------- TAB 1: OVERVIEW (HOME) ---------------- */}
-            {activePage === 'overview' && (
+            {/* ==================== ADMIN OVERVIEW ==================== */}
+            {role === 'Admin' && activePage === 'overview' && (
               <>
                 <div className="ap-banner">
                   <div>
-                    <h1>Welcome Back, Admin!</h1>
+                    <h1>Welcome Back, {currentUser?.name || 'Admin'}!</h1>
                     <p>
-                      PiCET 2027 Conference Management &mdash; Papers, Authors, Uploaded Files &amp;
-                      Abstract Book Exports
+                      PiCET 2027 Conference Management &mdash; Users, Abstracts, Assignments,
+                      Evaluations &amp; Attendance
                     </p>
                   </div>
                   <div className="ap-banner-actions">
@@ -865,9 +1334,7 @@ export default function AdminPanel() {
                   <div className="ap-stat-card">
                     <div className="ap-stat-top">
                       <span>Total Papers</span>
-                      <span className="ap-stat-icon">
-                        <Icon name="registrations" />
-                      </span>
+                      <span className="ap-stat-icon"><Icon name="registrations" /></span>
                     </div>
                     <div className="ap-stat-value">
                       <span>{stats.totalRegistrations}</span>
@@ -877,39 +1344,53 @@ export default function AdminPanel() {
                   <div className="ap-stat-card">
                     <div className="ap-stat-top">
                       <span>Total Authors</span>
-                      <span className="ap-stat-icon">
-                        <Icon name="authors" />
-                      </span>
+                      <span className="ap-stat-icon"><Icon name="authors" /></span>
                     </div>
                     <div className="ap-stat-value">
                       <span>{stats.totalAuthors}</span>
-                      <span className="ap-stat-delta">All Authors</span>
+                      <span className="ap-stat-delta">All Papers</span>
                     </div>
                   </div>
                   <div className="ap-stat-card">
                     <div className="ap-stat-top">
-                      <span>Uploaded Files</span>
-                      <span className="ap-stat-icon">
-                        <Icon name="files" />
-                      </span>
+                      <span>Staff Accounts</span>
+                      <span className="ap-stat-icon"><Icon name="users" /></span>
                     </div>
                     <div className="ap-stat-value">
-                      <span>{stats.totalFiles}</span>
-                      <span className="ap-stat-delta">Verified</span>
+                      <span>{stats.totalStaff}</span>
+                      <span className="ap-stat-delta">Desk Staff</span>
                     </div>
                   </div>
                   <div className="ap-stat-card">
                     <div className="ap-stat-top">
-                      <span>Active Tracks</span>
-                      <span className="ap-stat-icon">
-                        <Icon name="shield" />
-                      </span>
+                      <span>Evaluators</span>
+                      <span className="ap-stat-icon"><Icon name="evaluator" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.totalEvaluators}</span>
+                      <span className="ap-stat-delta">Reviewers</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Evaluations</span>
+                      <span className="ap-stat-icon"><Icon name="abstracts" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.evaluatedCount}</span>
+                      <span className="ap-stat-delta">{stats.assignedCount} Assigned</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Attendance</span>
+                      <span className="ap-stat-icon"><Icon name="shield" /></span>
                     </div>
                     <div className="ap-stat-value">
                       <span>
-                        {Object.keys(stats.byTrack || {}).length} / {TRACKS.length}
+                        {stats.presentCount} / {stats.totalRegistrations}
                       </span>
-                      <span className="ap-stat-delta">Tracks</span>
+                      <span className="ap-stat-delta">Present</span>
                     </div>
                   </div>
                 </div>
@@ -931,9 +1412,7 @@ export default function AdminPanel() {
                       return (
                         <div className="ap-list-item" key={track}>
                           <span className="ap-list-track">
-                            <span className="ap-list-track-icon">
-                              <Icon name="leaf" />
-                            </span>
+                            <span className="ap-list-track-icon"><Icon name="leaf" /></span>
                             <span>
                               <strong>Track 0{i + 1}:</strong> {track}
                             </span>
@@ -948,53 +1427,269 @@ export default function AdminPanel() {
 
                   <div className="ap-card">
                     <div className="ap-card-title">
-                      <span>Recent Registrations</span>
+                      <span>Recent Evaluations (Monitoring)</span>
                       <button
                         type="button"
                         className="ap-btn ap-btn-soft ap-btn-sm"
-                        onClick={() => goPage('registrations')}
+                        onClick={() => goPage('evaluator')}
                       >
-                        View All &rarr;
+                        Assign &amp; Monitor &rarr;
                       </button>
                     </div>
-                    {recentRegistrations.length === 0 ? (
-                      <p className="ap-empty-text">
-                        {loading ? 'Loading registrations...' : 'No registrations submitted yet.'}
-                      </p>
-                    ) : (
-                      recentRegistrations.map((reg) => {
-                        const sub = getSubmittingAuthor(reg);
-                        return (
-                          <div className="ap-list-item" key={reg.id}>
-                            <div style={{ minWidth: 0 }}>
-                              <button
-                                type="button"
-                                className="ap-title-btn"
-                                onClick={() => {
-                                  setSelected(reg);
-                                  setConfirmDeleteId('');
-                                }}
-                              >
-                                {reg.paperId} &mdash; {reg.paperTitle}
-                              </button>
-                              <div className="ap-list-sub">
-                                {sub ? `${sub.firstName} ${sub.lastName} · ${sub.email}` : '—'}
+                    {recentEvaluations.length === 0 ? (
+                      recentRegistrations.length === 0 ? (
+                        <p className="ap-empty-text">No submissions or evaluations yet.</p>
+                      ) : (
+                        <>
+                          <p className="ap-empty-text" style={{ marginBottom: 8 }}>
+                            No evaluations submitted yet. Recent papers:
+                          </p>
+                          {recentRegistrations.slice(0, 4).map((reg) => {
+                            const sub = getSubmittingAuthor(reg);
+                            return (
+                              <div className="ap-list-item" key={reg.id}>
+                                <div style={{ minWidth: 0 }}>
+                                  <button
+                                    type="button"
+                                    className="ap-title-btn"
+                                    onClick={() => setSelected(reg)}
+                                  >
+                                    {reg.paperId} &mdash; {reg.paperTitle}
+                                  </button>
+                                  <div className="ap-list-sub">
+                                    {sub ? `${sub.firstName} ${sub.lastName} · ${sub.email}` : '—'}
+                                  </div>
+                                </div>
+                                <span className="ap-badge ap-badge-amber">Pending</span>
                               </div>
+                            );
+                          })}
+                        </>
+                      )
+                    ) : (
+                      recentEvaluations.map((reg) => (
+                        <div className="ap-list-item" key={reg.id}>
+                          <div>
+                            <strong>Paper {reg.paperId}</strong> &mdash;{' '}
+                            {reg.evaluation.evaluatedByName || 'Evaluator'}
+                            <div className="ap-list-sub">
+                              {reg.evaluation.remarks || reg.paperTitle}
                             </div>
-                            <span className="ap-badge ap-badge-green">
-                              {(reg.authors || []).length} auth
-                            </span>
                           </div>
-                        );
-                      })
+                          <span className={`ap-badge ${decisionBadgeClass(reg.evaluation.decision)}`}>
+                            {reg.evaluation.score}/100 · {reg.evaluation.decision}
+                          </span>
+                        </div>
+                      ))
                     )}
                   </div>
                 </div>
               </>
             )}
 
-            {/* ---------------- TAB 2: REGISTRATIONS ---------------- */}
-            {activePage === 'registrations' && (
+            {/* ==================== STAFF OVERVIEW ==================== */}
+            {role === 'Staff' && activePage === 'overview' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>Welcome, {currentUser?.name || 'Staff'}!</h1>
+                    <p>
+                      Registration-Desk Operations &mdash; Participant List, Offline QR Attendance
+                      &amp; Online Check-in Support
+                    </p>
+                  </div>
+                  <span className="ap-badge ap-badge-green">Attendance Desk</span>
+                </div>
+
+                <div className="ap-stats-grid">
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Registered Papers</span>
+                      <span className="ap-stat-icon"><Icon name="participants" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.totalRegistrations}</span>
+                      <span className="ap-stat-delta">Active</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Offline Attendees</span>
+                      <span className="ap-stat-icon"><Icon name="mapPin" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.offlineCount}</span>
+                      <span className="ap-stat-delta">QR Scan</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Online Attendees</span>
+                      <span className="ap-stat-icon"><Icon name="evaluator" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.onlineCount}</span>
+                      <span className="ap-stat-delta">Online Check-in</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Checked In</span>
+                      <span className="ap-stat-icon"><Icon name="shield" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.presentCount}</span>
+                      <span className="ap-stat-delta">Present</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="ap-grid-2">
+                  <div className="ap-card">
+                    <div className="ap-card-title"><span>Quick Desk Actions</span></div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-soft"
+                        style={{ justifyContent: 'space-between' }}
+                        onClick={() => goPage('participants')}
+                      >
+                        <span>View Participant List &amp; Mode Corrections</span>
+                        <span>&rarr;</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ap-btn ap-btn-primary"
+                        style={{ justifyContent: 'space-between' }}
+                        onClick={() => goPage('attendance')}
+                      >
+                        <span>Record Offline QR / Online Attendance</span>
+                        <span>&rarr;</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="ap-card">
+                    <div className="ap-card-title"><span>Recent Check-ins</span></div>
+                    {registrations.filter((r) => r.attendance?.status === 'Present').length === 0 ? (
+                      <p className="ap-empty-text">No participants checked in yet.</p>
+                    ) : (
+                      registrations
+                        .filter((r) => r.attendance?.status === 'Present')
+                        .slice(0, 5)
+                        .map((reg) => {
+                          const sub = getSubmittingAuthor(reg);
+                          return (
+                            <div className="ap-list-item" key={reg.id}>
+                              <div>
+                                <strong>{reg.paperId}</strong> &mdash;{' '}
+                                {sub ? `${sub.firstName} ${sub.lastName}` : '—'}
+                                <div className="ap-list-sub">
+                                  {reg.attendance.method} · {formatDate(reg.attendance.recordedAt)}
+                                </div>
+                              </div>
+                              <span className="ap-badge ap-badge-green">Present</span>
+                            </div>
+                          );
+                        })
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* ==================== EVALUATOR OVERVIEW ==================== */}
+            {role === 'Evaluator' && activePage === 'overview' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>Welcome, {currentUser?.name || 'Evaluator'}!</h1>
+                    <p>Review assigned abstracts, download papers, and submit scores &amp; remarks</p>
+                  </div>
+                  <span className="ap-badge ap-badge-green">Reviewer Workspace</span>
+                </div>
+
+                <div className="ap-stats-grid">
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Assigned Papers</span>
+                      <span className="ap-stat-icon"><Icon name="assigned" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.totalRegistrations}</span>
+                      <span className="ap-stat-delta">Assigned</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Evaluated</span>
+                      <span className="ap-stat-icon"><Icon name="shield" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{stats.evaluatedCount}</span>
+                      <span className="ap-stat-delta">Completed</span>
+                    </div>
+                  </div>
+                  <div className="ap-stat-card">
+                    <div className="ap-stat-top">
+                      <span>Pending Review</span>
+                      <span className="ap-stat-icon"><Icon name="evaluator" /></span>
+                    </div>
+                    <div className="ap-stat-value">
+                      <span>{Math.max(0, stats.totalRegistrations - stats.evaluatedCount)}</span>
+                      <span className="ap-stat-delta">Remaining</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="ap-card">
+                  <div className="ap-card-title">
+                    <span>Your Assigned Abstracts</span>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-soft ap-btn-sm"
+                      onClick={() => goPage('assigned')}
+                    >
+                      Open List &rarr;
+                    </button>
+                  </div>
+                  {registrations.length === 0 ? (
+                    <p className="ap-empty-text">No papers have been assigned to you yet.</p>
+                  ) : (
+                    registrations.slice(0, 5).map((reg) => (
+                      <div className="ap-list-item" key={reg.id}>
+                        <div style={{ minWidth: 0 }}>
+                          <button
+                            type="button"
+                            className="ap-title-btn"
+                            onClick={() => setSelected(reg)}
+                          >
+                            {reg.paperId} &mdash; {reg.paperTitle}
+                          </button>
+                          <div className="ap-list-sub">{reg.track}</div>
+                        </div>
+                        {typeof reg.evaluation?.score === 'number' ? (
+                          <span className={`ap-badge ${decisionBadgeClass(reg.evaluation.decision)}`}>
+                            {reg.evaluation.score}/100 · {reg.evaluation.decision}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ap-btn ap-btn-primary ap-btn-sm"
+                            onClick={() => setEvalTarget(reg)}
+                          >
+                            Evaluate
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* ==================== ADMIN: REGISTRATIONS ==================== */}
+            {role === 'Admin' && activePage === 'registrations' && (
               <>
                 <div className="ap-banner">
                   <div>
@@ -1032,7 +1727,7 @@ export default function AdminPanel() {
                         <th>Title</th>
                         <th>Corresponding Author</th>
                         <th>Track &amp; Category</th>
-                        <th className="ap-col-center">Authors</th>
+                        <th>Mode</th>
                         <th>Transaction ID</th>
                         <th className="ap-col-center">Files</th>
                         <th>Submitted</th>
@@ -1041,37 +1736,24 @@ export default function AdminPanel() {
                     </thead>
                     <tbody>
                       {loading && registrations.length === 0 && (
-                        <tr>
-                          <td colSpan={10} className="ap-empty-cell">
-                            Loading registrations...
-                          </td>
-                        </tr>
+                        <tr><td colSpan={10} className="ap-empty-cell">Loading registrations...</td></tr>
                       )}
                       {!loading && registrations.length === 0 && (
-                        <tr>
-                          <td colSpan={10} className="ap-empty-cell">
-                            {hasFilters
-                              ? 'No registrations match your search or filters.'
-                              : 'No registrations have been submitted yet.'}
-                          </td>
-                        </tr>
+                        <tr><td colSpan={10} className="ap-empty-cell">
+                          {hasFilters ? 'No registrations match your search or filters.' : 'No registrations submitted yet.'}
+                        </td></tr>
                       )}
                       {registrations.map((reg, idx) => {
                         const sub = getSubmittingAuthor(reg);
                         return (
                           <tr key={reg.id}>
                             <td className="ap-col-center ap-muted">{idx + 1}</td>
-                            <td>
-                              <span className="ap-badge ap-badge-green">{reg.paperId}</span>
-                            </td>
-                            <td style={{ maxWidth: 270 }}>
+                            <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
+                            <td style={{ maxWidth: 260 }}>
                               <button
                                 type="button"
                                 className="ap-title-btn"
-                                onClick={() => {
-                                  setSelected(reg);
-                                  setConfirmDeleteId('');
-                                }}
+                                onClick={() => { setSelected(reg); setConfirmDeleteId(''); }}
                               >
                                 {reg.paperTitle}
                               </button>
@@ -1082,7 +1764,7 @@ export default function AdminPanel() {
                               </span>
                               <span className="ap-cell-sub">{sub ? sub.email : '—'}</span>
                             </td>
-                            <td style={{ maxWidth: 210 }}>
+                            <td style={{ maxWidth: 200 }}>
                               <span>{reg.track}</span>
                               <span className="ap-cell-sub">
                                 <span className="ap-badge ap-badge-slate" style={{ marginTop: 4 }}>
@@ -1090,7 +1772,11 @@ export default function AdminPanel() {
                                 </span>
                               </span>
                             </td>
-                            <td className="ap-col-center">{(reg.authors || []).length}</td>
+                            <td>
+                              <span className={`ap-badge ${reg.attendanceMode === 'Online' ? 'ap-badge-blue' : 'ap-badge-green'}`}>
+                                {reg.attendanceMode}
+                              </span>
+                            </td>
                             <td className="ap-mono">{reg.transactionId}</td>
                             <td className="ap-col-center">{(reg.files || []).length}</td>
                             <td className="ap-muted ap-nowrap">{formatDate(reg.createdAt)}</td>
@@ -1099,10 +1785,7 @@ export default function AdminPanel() {
                                 <button
                                   type="button"
                                   className="ap-btn ap-btn-soft ap-btn-sm"
-                                  onClick={() => {
-                                    setSelected(reg);
-                                    setConfirmDeleteId('');
-                                  }}
+                                  onClick={() => { setSelected(reg); setConfirmDeleteId(''); }}
                                 >
                                   View
                                 </button>
@@ -1144,16 +1827,13 @@ export default function AdminPanel() {
               </>
             )}
 
-            {/* ---------------- TAB 3: ABSTRACTS ---------------- */}
-            {activePage === 'abstracts' && (
+            {/* ==================== ADMIN: ABSTRACTS + REMARKS ==================== */}
+            {role === 'Admin' && activePage === 'abstracts' && (
               <>
                 <div className="ap-banner">
                   <div>
                     <h1>Abstract Management</h1>
-                    <p>
-                      View submitted abstracts, co-authors, and download the formatted Abstract Book
-                      (INDEX + Abstracts)
-                    </p>
+                    <p>View submitted abstracts, co-authors, manage admin remarks &amp; export Abstract Book</p>
                   </div>
                   <div className="ap-banner-actions">
                     <button
@@ -1181,69 +1861,300 @@ export default function AdminPanel() {
                   <table className="ap-table">
                     <thead>
                       <tr>
-                        <th className="ap-col-center">Sr. No.</th>
+                        <th className="ap-col-center">Sr.</th>
                         <th>Paper ID</th>
                         <th>Title and Abstract</th>
                         <th>Author and Co-Authors</th>
                         <th>Corresponding Mail</th>
-                        <th>Track</th>
+                        <th>Admin Remarks</th>
                         <th className="ap-col-right">Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {registrations.length === 0 && (
-                        <tr>
-                          <td colSpan={7} className="ap-empty-cell">
-                            {loading ? 'Loading abstracts...' : 'No abstracts found.'}
-                          </td>
-                        </tr>
+                        <tr><td colSpan={7} className="ap-empty-cell">No abstracts found.</td></tr>
                       )}
                       {registrations.map((reg, idx) => {
-                        const authors = reg.authors || [];
                         const sub = getSubmittingAuthor(reg);
-                        const coNames = authors
+                        const coNames = (reg.authors || [])
                           .filter((a) => !a.isSubmitting)
                           .map((a) => `${a.firstName} ${a.lastName}`.trim())
                           .join(', ');
                         return (
                           <tr key={reg.id}>
                             <td className="ap-col-center ap-muted">{idx + 1}</td>
-                            <td>
-                              <span className="ap-badge ap-badge-slate">{reg.paperId}</span>
-                            </td>
-                            <td style={{ maxWidth: 360 }}>
+                            <td><span className="ap-badge ap-badge-slate">{reg.paperId}</span></td>
+                            <td style={{ maxWidth: 340 }}>
                               <button
                                 type="button"
                                 className="ap-title-btn"
-                                onClick={() => {
-                                  setSelected(reg);
-                                  setConfirmDeleteId('');
-                                }}
+                                onClick={() => setSelected(reg)}
                               >
                                 {reg.paperTitle}
                               </button>
                               <div className="ap-abstract-snippet">{reg.abstract}</div>
                             </td>
-                            <td style={{ minWidth: 180 }}>
+                            <td style={{ minWidth: 165 }}>
                               <span className="ap-cell-strong">
                                 {sub ? `${sub.firstName} ${sub.lastName}`.trim() : '—'}
                               </span>
-                              <span className="ap-cell-sub">
-                                Co: {coNames || 'None'}
-                              </span>
+                              <span className="ap-cell-sub">Co: {coNames || 'None'}</span>
                             </td>
                             <td>{sub ? sub.email : '—'}</td>
-                            <td style={{ maxWidth: 190 }}>{reg.track}</td>
-                            <td className="ap-col-right">
+                            <td style={{ maxWidth: 200 }}>
+                              {reg.adminRemarks ? (
+                                <span>{reg.adminRemarks}</span>
+                              ) : (
+                                <span className="ap-muted">—</span>
+                              )}
+                            </td>
+                            <td className="ap-col-right ap-nowrap">
+                              <div className="ap-action-row">
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-secondary ap-btn-sm"
+                                  onClick={() => setRemarkTarget(reg)}
+                                >
+                                  Remark
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-soft ap-btn-sm"
+                                  onClick={() => setSelected(reg)}
+                                >
+                                  Read
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* ==================== ADMIN: MANAGE USERS ==================== */}
+            {role === 'Admin' && activePage === 'users' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>Manage Portal Users</h1>
+                    <p>Create &amp; manage Staff, Evaluator, and Admin accounts stored in MongoDB Atlas</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="ap-btn ap-btn-primary"
+                    onClick={() => setUserModal({ editing: null })}
+                  >
+                    + Add Account
+                  </button>
+                </div>
+
+                <div className="ap-filter-bar">
+                  <select
+                    className="ap-input"
+                    value={roleFilter}
+                    onChange={(e) => setRoleFilter(e.target.value)}
+                    aria-label="Filter by role"
+                  >
+                    <option value="">All Roles</option>
+                    <option value="Evaluator">Evaluator</option>
+                    <option value="Staff">Staff</option>
+                    <option value="Admin">Admin</option>
+                  </select>
+                </div>
+
+                <div className="ap-table-wrap">
+                  <table className="ap-table">
+                    <thead>
+                      <tr>
+                        <th>Name &amp; Affiliation</th>
+                        <th>Email &amp; Contact</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Created</th>
+                        <th className="ap-col-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredPortalUsers.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="ap-empty-cell">
+                            No portal accounts yet. Click <strong>+ Add Account</strong> to create a
+                            Staff or Evaluator login.
+                          </td>
+                        </tr>
+                      )}
+                      {filteredPortalUsers.map((u) => (
+                        <tr key={u.id}>
+                          <td>
+                            <span className="ap-cell-strong">{u.name}</span>
+                            <span className="ap-cell-sub">{u.affiliation || '—'}</span>
+                          </td>
+                          <td>
+                            <div>{u.email}</div>
+                            <span className="ap-cell-sub">{u.contact || '—'}</span>
+                          </td>
+                          <td>
+                            <span
+                              className={`ap-badge ${
+                                u.role === 'Admin'
+                                  ? 'ap-badge-green'
+                                  : u.role === 'Evaluator'
+                                    ? 'ap-badge-blue'
+                                    : 'ap-badge-amber'
+                              }`}
+                            >
+                              {u.role}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`ap-badge ${u.active ? 'ap-badge-green' : 'ap-badge-red'}`}>
+                              {u.active ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                          <td className="ap-muted ap-nowrap">{formatDate(u.createdAt)}</td>
+                          <td className="ap-col-right ap-nowrap">
+                            <div className="ap-action-row">
+                              <button
+                                type="button"
+                                className="ap-btn ap-btn-soft ap-btn-sm"
+                                onClick={() => setUserModal({ editing: u })}
+                              >
+                                Edit
+                              </button>
                               <button
                                 type="button"
                                 className="ap-btn ap-btn-secondary ap-btn-sm"
-                                onClick={() => {
-                                  setSelected(reg);
-                                  setConfirmDeleteId('');
-                                }}
+                                onClick={() => handleToggleUserActive(u)}
                               >
-                                Read
+                                {u.active ? 'Deactivate' : 'Activate'}
+                              </button>
+                              {confirmDeleteUserId === u.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="ap-btn ap-btn-danger ap-btn-sm"
+                                    onClick={() => handleDeleteUser(u.id)}
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ap-btn ap-btn-secondary ap-btn-sm"
+                                    onClick={() => setConfirmDeleteUserId('')}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-danger ap-btn-sm"
+                                  onClick={() => setConfirmDeleteUserId(u.id)}
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* ==================== ADMIN: ASSIGN EVALUATOR & MONITOR ==================== */}
+            {role === 'Admin' && activePage === 'evaluator' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>Assign Evaluator &amp; Monitor Evaluations</h1>
+                    <p>Allocate papers to evaluators and monitor submitted scores, decisions &amp; remarks</p>
+                  </div>
+                  {evaluators.length === 0 && (
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-primary ap-btn-sm"
+                      onClick={() => setUserModal({ editing: null })}
+                    >
+                      + Create Evaluator Account
+                    </button>
+                  )}
+                </div>
+
+                {renderFilterBar()}
+
+                <div className="ap-table-wrap">
+                  <table className="ap-table">
+                    <thead>
+                      <tr>
+                        <th>Paper ID</th>
+                        <th>Title &amp; Track</th>
+                        <th>Assigned Evaluator</th>
+                        <th>Score</th>
+                        <th>Decision</th>
+                        <th>Evaluator Remarks</th>
+                        <th className="ap-col-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {registrations.length === 0 && (
+                        <tr><td colSpan={7} className="ap-empty-cell">No papers found.</td></tr>
+                      )}
+                      {registrations.map((reg) => {
+                        const ev = reg.evaluation || {};
+                        const hasScore = typeof ev.score === 'number';
+                        return (
+                          <tr key={reg.id}>
+                            <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
+                            <td style={{ maxWidth: 280 }}>
+                              <button type="button" className="ap-title-btn" onClick={() => setSelected(reg)}>
+                                {reg.paperTitle}
+                              </button>
+                              <span className="ap-cell-sub">{reg.track}</span>
+                            </td>
+                            <td>
+                              <select
+                                className="ap-input ap-inline-select"
+                                value={reg.assignedEvaluatorId || ''}
+                                onChange={(e) => handleAssignEvaluator(reg.id, e.target.value)}
+                                aria-label={`Assign evaluator for ${reg.paperId}`}
+                              >
+                                <option value="">Unassigned</option>
+                                {evaluators.map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td>
+                              <strong>{hasScore ? `${ev.score} / 100` : '—'}</strong>
+                            </td>
+                            <td>
+                              {hasScore ? (
+                                <span className={`ap-badge ${decisionBadgeClass(ev.decision)}`}>
+                                  {ev.decision}
+                                </span>
+                              ) : (
+                                <span className="ap-badge ap-badge-amber">Awaiting Review</span>
+                              )}
+                            </td>
+                            <td style={{ maxWidth: 220 }}>
+                              {ev.remarks || <span className="ap-muted">—</span>}
+                            </td>
+                            <td className="ap-col-right">
+                              <button
+                                type="button"
+                                className="ap-btn ap-btn-soft ap-btn-sm"
+                                onClick={() => setEvalTarget(reg)}
+                              >
+                                {hasScore ? 'Edit Score' : 'Evaluate'}
                               </button>
                             </td>
                           </tr>
@@ -1255,8 +2166,338 @@ export default function AdminPanel() {
               </>
             )}
 
-            {/* ---------------- TAB 4: AUTHORS & PAYMENTS ---------------- */}
-            {activePage === 'authors' && (
+            {/* ==================== EVALUATOR: ASSIGNED ABSTRACTS ==================== */}
+            {role === 'Evaluator' && activePage === 'assigned' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>Assigned Abstracts</h1>
+                    <p>Papers assigned to you for peer review and scoring</p>
+                  </div>
+                </div>
+
+                {renderFilterBar()}
+
+                <div className="ap-table-wrap">
+                  <table className="ap-table">
+                    <thead>
+                      <tr>
+                        <th>Paper ID</th>
+                        <th>Title &amp; Abstract</th>
+                        <th>Track</th>
+                        <th>Score &amp; Decision</th>
+                        <th className="ap-col-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {registrations.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="ap-empty-cell">
+                            No papers have been assigned to you yet.
+                          </td>
+                        </tr>
+                      )}
+                      {registrations.map((reg) => {
+                        const pdfFile = (reg.files || []).find((f) => f.fileType === 'paper_pdf');
+                        const hasScore = typeof reg.evaluation?.score === 'number';
+                        return (
+                          <tr key={reg.id}>
+                            <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
+                            <td style={{ maxWidth: 380 }}>
+                              <button type="button" className="ap-title-btn" onClick={() => setSelected(reg)}>
+                                {reg.paperTitle}
+                              </button>
+                              <div className="ap-abstract-snippet">{reg.abstract}</div>
+                            </td>
+                            <td style={{ maxWidth: 200 }}>{reg.track}</td>
+                            <td>
+                              {hasScore ? (
+                                <div className="ap-eval-summary">
+                                  <strong>{reg.evaluation.score}/100</strong>
+                                  <span className={`ap-badge ${decisionBadgeClass(reg.evaluation.decision)}`}>
+                                    {reg.evaluation.decision}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="ap-badge ap-badge-amber">Pending</span>
+                              )}
+                            </td>
+                            <td className="ap-col-right ap-nowrap">
+                              <div className="ap-action-row">
+                                {pdfFile && (
+                                  <button
+                                    type="button"
+                                    className="ap-btn ap-btn-secondary ap-btn-sm"
+                                    onClick={() => handleDownloadFile(reg.id, pdfFile)}
+                                    disabled={downloadingFile === `${reg.id}:${pdfFile.fileType}`}
+                                  >
+                                    ↓ PDF
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-primary ap-btn-sm"
+                                  onClick={() => setEvalTarget(reg)}
+                                >
+                                  {hasScore ? 'Update' : 'Evaluate'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* ==================== STAFF: PARTICIPANT LIST ==================== */}
+            {role === 'Staff' && activePage === 'participants' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>Participant List</h1>
+                    <p>Verify participants and update Offline / Online attendance mode at the desk</p>
+                  </div>
+                </div>
+
+                {renderFilterBar()}
+
+                <div className="ap-table-wrap">
+                  <table className="ap-table">
+                    <thead>
+                      <tr>
+                        <th>Paper ID</th>
+                        <th>Participant &amp; Email</th>
+                        <th>Category</th>
+                        <th>Attendance Mode</th>
+                        <th>Status</th>
+                        <th className="ap-col-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {registrations.length === 0 && (
+                        <tr><td colSpan={6} className="ap-empty-cell">No participants found.</td></tr>
+                      )}
+                      {registrations.map((reg) => {
+                        const sub = getSubmittingAuthor(reg);
+                        return (
+                          <tr key={reg.id}>
+                            <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
+                            <td>
+                              <span className="ap-cell-strong">
+                                {sub ? `${sub.firstName} ${sub.lastName}`.trim() : '—'}
+                              </span>
+                              <span className="ap-cell-sub">{sub ? sub.email : '—'}</span>
+                            </td>
+                            <td>{reg.category}</td>
+                            <td>
+                              <select
+                                className="ap-input ap-inline-select"
+                                value={reg.attendanceMode}
+                                onChange={(e) => handleModeChange(reg.id, e.target.value)}
+                                aria-label={`Attendance mode for ${reg.paperId}`}
+                              >
+                                <option value="Offline">Offline</option>
+                                <option value="Online">Online</option>
+                              </select>
+                            </td>
+                            <td>
+                              <span className={`ap-badge ${attendanceBadgeClass(reg.attendance?.status)}`}>
+                                {reg.attendance?.status || 'Pending'}
+                              </span>
+                            </td>
+                            <td className="ap-col-right">
+                              <button
+                                type="button"
+                                className="ap-btn ap-btn-soft ap-btn-sm"
+                                onClick={() => setSelected(reg)}
+                              >
+                                View
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* ==================== ADMIN & STAFF: ATTENDANCE ==================== */}
+            {(role === 'Admin' || role === 'Staff') && activePage === 'attendance' && (
+              <>
+                <div className="ap-banner">
+                  <div>
+                    <h1>
+                      {role === 'Admin' ? 'Staff & Attendance Monitoring' : 'Record Attendance'}
+                    </h1>
+                    <p>
+                      Record offline QR check-ins, online attendance, and monitor check-in
+                      timestamps
+                    </p>
+                  </div>
+                </div>
+
+                <div className="ap-grid-2">
+                  <div className="ap-card">
+                    <div className="ap-card-title"><span>Quick QR Scan (Offline Attendance)</span></div>
+                    <div className="ap-form-group">
+                      <label htmlFor="qr-paper-select">Select or Scan Paper ID *</label>
+                      <select
+                        id="qr-paper-select"
+                        className="ap-input"
+                        value={qrPaperId}
+                        onChange={(e) => setQrPaperId(e.target.value)}
+                      >
+                        {registrations.length === 0 && <option value="">No registrations</option>}
+                        {registrations.map((reg) => {
+                          const sub = getSubmittingAuthor(reg);
+                          return (
+                            <option key={reg.id} value={reg.id}>
+                              {reg.paperId} — {sub ? `${sub.firstName} ${sub.lastName}` : ''} (
+                              {reg.attendanceMode})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-primary ap-btn-full"
+                      disabled={!qrPaperId}
+                      onClick={() => handleRecordAttendance(qrPaperId, 'Present', 'QR Scan')}
+                    >
+                      Record Offline QR Attendance
+                    </button>
+                  </div>
+
+                  <div className="ap-card">
+                    <div className="ap-card-title"><span>Online Attendance Support</span></div>
+                    <div className="ap-form-group">
+                      <label htmlFor="online-paper-select">Online Participant *</label>
+                      <select
+                        id="online-paper-select"
+                        className="ap-input"
+                        value={onlinePaperId}
+                        onChange={(e) => setOnlinePaperId(e.target.value)}
+                      >
+                        {onlineParticipants.length === 0 && (
+                          <option value="">No Online Participants</option>
+                        )}
+                        {onlineParticipants.map((reg) => {
+                          const sub = getSubmittingAuthor(reg);
+                          return (
+                            <option key={reg.id} value={reg.id}>
+                              {reg.paperId} — {sub ? `${sub.firstName} ${sub.lastName}` : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-soft ap-btn-full"
+                      disabled={!onlinePaperId}
+                      onClick={() =>
+                        handleRecordAttendance(onlinePaperId, 'Present', 'Online Check-in')
+                      }
+                    >
+                      Record Approved Online Check-in
+                    </button>
+                  </div>
+                </div>
+
+                {renderFilterBar()}
+
+                <div className="ap-table-wrap">
+                  <table className="ap-table">
+                    <thead>
+                      <tr>
+                        <th>Paper ID</th>
+                        <th>Participant</th>
+                        <th>Mode</th>
+                        <th>Method</th>
+                        <th>Status</th>
+                        <th>Recorded By &amp; Time</th>
+                        <th className="ap-col-right">Quick Mark</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {registrations.length === 0 && (
+                        <tr><td colSpan={7} className="ap-empty-cell">No attendance records found.</td></tr>
+                      )}
+                      {registrations.map((reg) => {
+                        const sub = getSubmittingAuthor(reg);
+                        const att = reg.attendance || {};
+                        return (
+                          <tr key={reg.id}>
+                            <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
+                            <td>
+                              <span className="ap-cell-strong">
+                                {sub ? `${sub.firstName} ${sub.lastName}`.trim() : '—'}
+                              </span>
+                              <span className="ap-cell-sub">{sub ? sub.email : '—'}</span>
+                            </td>
+                            <td>
+                              <select
+                                className="ap-input ap-inline-select"
+                                value={reg.attendanceMode}
+                                onChange={(e) => handleModeChange(reg.id, e.target.value)}
+                              >
+                                <option value="Offline">Offline</option>
+                                <option value="Online">Online</option>
+                              </select>
+                            </td>
+                            <td>{att.method || '—'}</td>
+                            <td>
+                              <span className={`ap-badge ${attendanceBadgeClass(att.status)}`}>
+                                {att.status || 'Pending'}
+                              </span>
+                            </td>
+                            <td>
+                              <div>{att.recordedBy || '—'}</div>
+                              <span className="ap-cell-sub">{formatDate(att.recordedAt)}</span>
+                            </td>
+                            <td className="ap-col-right ap-nowrap">
+                              <div className="ap-action-row">
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-soft ap-btn-sm"
+                                  onClick={() =>
+                                    handleRecordAttendance(
+                                      reg.id,
+                                      'Present',
+                                      reg.attendanceMode === 'Online' ? 'Online Check-in' : 'QR Scan'
+                                    )
+                                  }
+                                >
+                                  Present
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ap-btn ap-btn-danger ap-btn-sm"
+                                  onClick={() =>
+                                    handleRecordAttendance(reg.id, 'Absent', 'Desk Manual')
+                                  }
+                                >
+                                  Absent
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* ==================== ADMIN: AUTHORS & PAYMENTS ==================== */}
+            {role === 'Admin' && activePage === 'authors' && (
               <>
                 <div className="ap-banner">
                   <div>
@@ -1282,17 +2523,11 @@ export default function AdminPanel() {
                     </thead>
                     <tbody>
                       {authorRows.length === 0 && (
-                        <tr>
-                          <td colSpan={7} className="ap-empty-cell">
-                            {loading ? 'Loading authors...' : 'No authors found.'}
-                          </td>
-                        </tr>
+                        <tr><td colSpan={7} className="ap-empty-cell">No authors found.</td></tr>
                       )}
                       {authorRows.map(({ key, reg, author, position, paymentFile }) => (
                         <tr key={key}>
-                          <td>
-                            <span className="ap-badge ap-badge-green">{reg.paperId}</span>
-                          </td>
+                          <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
                           <td>
                             <span className="ap-cell-strong">
                               <sup>{position}</sup> {author.firstName} {author.lastName}
@@ -1303,9 +2538,7 @@ export default function AdminPanel() {
                           </td>
                           <td>{author.email}</td>
                           <td>
-                            <span
-                              className={`ap-badge ${author.isSubmitting ? 'ap-badge-green' : 'ap-badge-blue'}`}
-                            >
+                            <span className={`ap-badge ${author.isSubmitting ? 'ap-badge-green' : 'ap-badge-blue'}`}>
                               {author.isSubmitting ? 'Corresponding' : 'Co-Author'}
                             </span>
                           </td>
@@ -1333,8 +2566,8 @@ export default function AdminPanel() {
               </>
             )}
 
-            {/* ---------------- TAB 5: FILES & EXPORTS ---------------- */}
-            {activePage === 'files' && (
+            {/* ==================== ADMIN: FILES & EXPORTS ==================== */}
+            {role === 'Admin' && activePage === 'files' && (
               <>
                 <div className="ap-banner">
                   <div>
@@ -1419,17 +2652,11 @@ export default function AdminPanel() {
                     </thead>
                     <tbody>
                       {fileRows.length === 0 && (
-                        <tr>
-                          <td colSpan={6} className="ap-empty-cell">
-                            {loading ? 'Loading files...' : 'No uploaded files found.'}
-                          </td>
-                        </tr>
+                        <tr><td colSpan={6} className="ap-empty-cell">No uploaded files found.</td></tr>
                       )}
                       {fileRows.map(({ key, reg, file }) => (
                         <tr key={key}>
-                          <td>
-                            <span className="ap-badge ap-badge-green">{reg.paperId}</span>
-                          </td>
+                          <td><span className="ap-badge ap-badge-green">{reg.paperId}</span></td>
                           <td>{FILE_TYPE_LABELS[file.fileType] || file.fileType}</td>
                           <td className="ap-mono">{file.originalName}</td>
                           <td className="ap-nowrap">{formatBytes(file.sizeBytes)}</td>
@@ -1480,10 +2707,7 @@ export default function AdminPanel() {
               <button
                 type="button"
                 className="ap-btn ap-btn-secondary ap-btn-sm"
-                onClick={() => {
-                  setSelected(null);
-                  setConfirmDeleteId('');
-                }}
+                onClick={() => { setSelected(null); setConfirmDeleteId(''); }}
                 aria-label="Close details"
               >
                 ✕
@@ -1501,14 +2725,49 @@ export default function AdminPanel() {
                   <p>{selected.category}</p>
                 </div>
                 <div>
-                  <span className="ap-detail-label">Transaction ID</span>
-                  <p className="ap-mono">{selected.transactionId}</p>
+                  <span className="ap-detail-label">Attendance</span>
+                  <p>
+                    {selected.attendanceMode} ·{' '}
+                    <span className={`ap-badge ${attendanceBadgeClass(selected.attendance?.status)}`}>
+                      {selected.attendance?.status || 'Pending'}
+                    </span>
+                  </p>
                 </div>
                 <div>
-                  <span className="ap-detail-label">Submitted On</span>
-                  <p>{formatDate(selected.createdAt)}</p>
+                  <span className="ap-detail-label">Evaluator</span>
+                  <p>{selected.assignedEvaluatorName || 'Unassigned'}</p>
                 </div>
-                {selected.idDriveLink && (
+                {role === 'Admin' && (
+                  <>
+                    <div>
+                      <span className="ap-detail-label">Transaction ID</span>
+                      <p className="ap-mono">{selected.transactionId}</p>
+                    </div>
+                    <div>
+                      <span className="ap-detail-label">Submitted On</span>
+                      <p>{formatDate(selected.createdAt)}</p>
+                    </div>
+                  </>
+                )}
+                {selected.adminRemarks && (
+                  <div className="ap-detail-full">
+                    <span className="ap-detail-label">Admin Remarks</span>
+                    <p>{selected.adminRemarks}</p>
+                  </div>
+                )}
+                {typeof selected.evaluation?.score === 'number' && (
+                  <div className="ap-detail-full">
+                    <span className="ap-detail-label">Evaluation</span>
+                    <p>
+                      <strong>{selected.evaluation.score} / 100</strong> &middot;{' '}
+                      <span className={`ap-badge ${decisionBadgeClass(selected.evaluation.decision)}`}>
+                        {selected.evaluation.decision}
+                      </span>{' '}
+                      {selected.evaluation.remarks && <span>&mdash; {selected.evaluation.remarks}</span>}
+                    </p>
+                  </div>
+                )}
+                {role === 'Admin' && selected.idDriveLink && (
                   <div className="ap-detail-full">
                     <span className="ap-detail-label">ID Drive Link</span>
                     <p>
@@ -1552,74 +2811,77 @@ export default function AdminPanel() {
                 <p className="ap-abstract-preview">{selected.abstract}</p>
               </div>
 
-              <div className="ap-detail-section">
-                <h4>Uploaded Files ({(selected.files || []).length})</h4>
-                {(selected.files || []).length === 0 ? (
-                  <p className="ap-empty-text">No uploaded files.</p>
-                ) : (
+              {(role === 'Admin' || role === 'Evaluator') && (
+                <div className="ap-detail-section">
+                  <h4>Uploaded Files</h4>
                   <ul className="ap-detail-list">
-                    {(selected.files || []).map((f) => {
-                      const key = `${selected.id}:${f.fileType}`;
-                      return (
-                        <li key={f.fileType}>
-                          <div>
-                            <strong>{FILE_TYPE_LABELS[f.fileType] || f.fileType}</strong>
-                            <span className="ap-cell-sub">
-                              {f.originalName} · {formatBytes(f.sizeBytes)}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="ap-btn ap-btn-soft ap-btn-sm"
-                            onClick={() => handleDownloadFile(selected.id, f)}
-                            disabled={downloadingFile === key}
-                          >
-                            {downloadingFile === key ? 'Downloading...' : '↓ Download'}
-                          </button>
-                        </li>
-                      );
-                    })}
+                    {(selected.files || [])
+                      .filter(
+                        (f) => role === 'Admin' || ['paper_pdf', 'paper_docx'].includes(f.fileType)
+                      )
+                      .map((f) => {
+                        const key = `${selected.id}:${f.fileType}`;
+                        return (
+                          <li key={f.fileType}>
+                            <div>
+                              <strong>{FILE_TYPE_LABELS[f.fileType] || f.fileType}</strong>
+                              <span className="ap-cell-sub">
+                                {f.originalName} · {formatBytes(f.sizeBytes)}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="ap-btn ap-btn-soft ap-btn-sm"
+                              onClick={() => handleDownloadFile(selected.id, f)}
+                              disabled={downloadingFile === key}
+                            >
+                              {downloadingFile === key ? 'Downloading...' : '↓ Download'}
+                            </button>
+                          </li>
+                        );
+                      })}
                   </ul>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             <div className="ap-modal-footer">
-              {confirmDeleteId === selected.id ? (
-                <div className="ap-confirm-inline">
-                  <span>Permanently delete this registration &amp; its files?</span>
+              {role === 'Admin' ? (
+                confirmDeleteId === selected.id ? (
+                  <div className="ap-confirm-inline">
+                    <span>Permanently delete this registration &amp; its files?</span>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-danger ap-btn-sm"
+                      onClick={() => handleDelete(selected.id)}
+                      disabled={deletingId === selected.id}
+                    >
+                      {deletingId === selected.id ? 'Deleting...' : 'Yes, Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      className="ap-btn ap-btn-secondary ap-btn-sm"
+                      onClick={() => setConfirmDeleteId('')}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     className="ap-btn ap-btn-danger ap-btn-sm"
-                    onClick={() => handleDelete(selected.id)}
-                    disabled={deletingId === selected.id}
+                    onClick={() => setConfirmDeleteId(selected.id)}
                   >
-                    {deletingId === selected.id ? 'Deleting...' : 'Yes, Delete'}
+                    Delete Registration
                   </button>
-                  <button
-                    type="button"
-                    className="ap-btn ap-btn-secondary ap-btn-sm"
-                    onClick={() => setConfirmDeleteId('')}
-                  >
-                    Cancel
-                  </button>
-                </div>
+                )
               ) : (
-                <button
-                  type="button"
-                  className="ap-btn ap-btn-danger ap-btn-sm"
-                  onClick={() => setConfirmDeleteId(selected.id)}
-                >
-                  Delete Registration
-                </button>
+                <div />
               )}
               <button
                 type="button"
                 className="ap-btn ap-btn-secondary ap-btn-sm"
-                onClick={() => {
-                  setSelected(null);
-                  setConfirmDeleteId('');
-                }}
+                onClick={() => { setSelected(null); setConfirmDeleteId(''); }}
               >
                 Close
               </button>
@@ -1628,7 +2890,33 @@ export default function AdminPanel() {
         </div>
       )}
 
-      {/* Toast Container */}
+      {remarkTarget && (
+        <RemarkModal
+          registration={remarkTarget}
+          busy={modalBusy}
+          onSave={handleSaveRemark}
+          onClose={() => setRemarkTarget(null)}
+        />
+      )}
+
+      {evalTarget && (
+        <EvaluateModal
+          registration={evalTarget}
+          busy={modalBusy}
+          onSave={handleSaveEvaluation}
+          onClose={() => setEvalTarget(null)}
+        />
+      )}
+
+      {userModal && (
+        <UserAccountModal
+          editingUser={userModal.editing}
+          busy={modalBusy}
+          onSave={handleSaveUser}
+          onClose={() => setUserModal(null)}
+        />
+      )}
+
       {toast && (
         <div className="ap-toast-container" role="status" aria-live="polite">
           <div className="ap-toast">{toast}</div>
